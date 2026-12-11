@@ -70,6 +70,7 @@ the plugin use its `production` endpoint, and builds of `main` use its `DEFAULT`
 | Execution role | `davai-agentcore-production-execution` |
 | Cognito Identity Pool | `us-east-1:a5e4cbee-dfc7-4a29-b3d6-c8f52fa07b7e` (unauthenticated, classic flow) |
 | Unauth role | `arn:aws:iam::612297603577:role/davai-agentcore-production-unauth` |
+| Deployer policy | `arn:aws:iam::612297603577:policy/davai-agentcore-production-deployer` (attach to people who run `deploy.sh` / `promote.sh`) |
 
 ECR repo `davai-agentcore-backend` (immutable tags) and the secrets
 `davai-agentcore/{openai,anthropic,google}-api-key` are outside the stack. The secrets were copied

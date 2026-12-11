@@ -36,6 +36,13 @@ without rebuilding or redeploying anything. Rolling back is promoting the previo
 - The AWS CLI with credentials for the stack's account. The first deploy creates IAM roles and a
   Cognito identity pool, so it needs IAM and Cognito permissions as well as CloudFormation, ECR and
   AgentCore.
+- To deploy or promote a stack that already exists, the managed policy
+  `davai-agentcore-<staging|production>-deployer` is enough. The stack creates it, so it always
+  names the stack's current runtime, roles and repo. Attach it to the person's IAM user, directly
+  rather than through a group, since many users are at the 10-group limit:
+  `aws iam attach-user-policy --user-name <user> --policy-arn arn:aws:iam::<account>:policy/davai-agentcore-production-deployer`.
+  It doesn't cover template changes to the IAM roles, this policy or the identity pool, so those
+  need someone with IAM rights.
 - Docker with ARM64 builds (AgentCore runs ARM64 containers).
 - In each account, an ECR repo named `davai-agentcore-backend` (with immutable tags) and three
   Secrets Manager secrets holding the provider keys: `davai-agentcore/openai-api-key`,
