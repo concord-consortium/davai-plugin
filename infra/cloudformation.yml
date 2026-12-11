@@ -184,6 +184,116 @@ Resources:
       Roles:
         unauthenticated: !GetAtt UnauthenticatedRole.Arn
 
+  # ------------------------------------------------------------- deployers
+  # What a person needs to run infra/deploy.sh, promote.sh and status.sh on this
+  # stack. Attach it to the people who deploy (see infra/README.md); the stack
+  # keeps it in step with the resources it creates.
+  #
+  # Deploys run with the deployer's own credentials (the stack has no service
+  # role), so this only covers changes to the runtime and the production
+  # endpoint. A template change that touches the IAM resources (the roles, this
+  # policy) or the identity pool needs someone with IAM rights to deploy it.
+  # That is on purpose: a deployer who could edit this policy or the roles could
+  # grant themselves anything.
+  #
+  # ManagedPolicyName and Description are create-only. Changing either makes
+  # CloudFormation replace the policy, which it refuses to do for a named
+  # resource. A replacement would also detach everyone attached by hand.
+  DeployerPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub davai-agentcore-${EnvironmentName}-deployer
+      Description: !Sub >-
+        Deploy and promote the ${AWS::StackName} AgentCore stack with
+        infra/deploy.sh, promote.sh and status.sh.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: UpdateThisStack
+            Effect: Allow
+            Action:
+              - cloudformation:CreateChangeSet
+              - cloudformation:DescribeChangeSet
+              - cloudformation:ExecuteChangeSet
+              - cloudformation:DeleteChangeSet
+              - cloudformation:UpdateStack
+              - cloudformation:DescribeStacks
+              - cloudformation:DescribeStackEvents
+              - cloudformation:DescribeStackResources
+              - cloudformation:GetTemplate
+              - cloudformation:GetTemplateSummary
+            Resource: !Sub arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
+          # These two actions can't be limited to a resource.
+          - Sid: ListRuntimeEndpointsAndVersions
+            Effect: Allow
+            Action:
+              - bedrock-agentcore:ListAgentRuntimeEndpoints
+              - bedrock-agentcore:ListAgentRuntimeVersions
+            Resource: '*'
+          # UpdateAgentRuntimeEndpoint is authorized against both the runtime
+          # and the endpoint. This allows every endpoint of this runtime:
+          # DEFAULT, which follows the newest version, and production.
+          - Sid: UpdateThisRuntime
+            Effect: Allow
+            Action:
+              - bedrock-agentcore:GetAgentRuntime
+              - bedrock-agentcore:UpdateAgentRuntime
+              - bedrock-agentcore:GetAgentRuntimeEndpoint
+              - bedrock-agentcore:UpdateAgentRuntimeEndpoint
+              - bedrock-agentcore:ListTagsForResource
+              - bedrock-agentcore:TagResource
+              - bedrock-agentcore:UntagResource
+            Resource:
+              - !GetAtt AgentRuntime.AgentRuntimeArn
+              - !Sub '${AgentRuntime.AgentRuntimeArn}/runtime-endpoint/*'
+          # CloudFormation reads the roles to resolve their !GetAtt ...Arn during
+          # every update, a promotion included, even when the roles don't change.
+          - Sid: ReadStackRoles
+            Effect: Allow
+            Action: iam:GetRole
+            Resource:
+              - !GetAtt RuntimeExecutionRole.Arn
+              - !GetAtt UnauthenticatedRole.Arn
+          # UpdateAgentRuntime passes the runtime its execution role.
+          - Sid: PassExecutionRole
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !GetAtt RuntimeExecutionRole.Arn
+            Condition:
+              StringEquals: { iam:PassedToService: bedrock-agentcore.amazonaws.com }
+          # The runtime update handler creates this role if it is missing.
+          - Sid: RuntimeIdentityServiceLinkedRole
+            Effect: Allow
+            Action: iam:CreateServiceLinkedRole
+            Resource: '*'
+            Condition:
+              StringEquals: { iam:AWSServiceName: runtime-identity.bedrock-agentcore.amazonaws.com }
+          # deploy.sh looks up the secrets' ARNs, and the runtime update handler
+          # may read them. Anyone who can deploy an image can read the keys
+          # from inside it anyway, so reading them gives nothing more.
+          - Sid: ProviderKeySecrets
+            Effect: Allow
+            Action:
+              - secretsmanager:DescribeSecret
+              - secretsmanager:GetSecretValue
+            Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:davai-agentcore/*
+          - Sid: EcrLogin
+            Effect: Allow
+            Action: ecr:GetAuthorizationToken
+            Resource: '*'
+          - Sid: EcrPushBackendImage
+            Effect: Allow
+            Action:
+              - ecr:BatchCheckLayerAvailability
+              - ecr:InitiateLayerUpload
+              - ecr:UploadLayerPart
+              - ecr:CompleteLayerUpload
+              - ecr:PutImage
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+              - ecr:DescribeImages
+            Resource: !Sub arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/davai-agentcore-backend
+
 Outputs:
   AgentRuntimeArn:
     Value: !GetAtt AgentRuntime.AgentRuntimeArn
@@ -201,6 +311,9 @@ Outputs:
     Value: !Ref ProductionVersion
   IdentityPoolId:
     Value: !Ref IdentityPool
+  DeployerPolicyArn:
+    Description: Managed policy to attach to people who deploy and promote this stack.
+    Value: !Ref DeployerPolicy
   WebSocketEndpoint:
     Description: Data-plane WebSocket URL (presign with SigV4 query params to connect).
     Value: !Sub wss://bedrock-agentcore.${AWS::Region}.amazonaws.com/runtimes/${AgentRuntime.AgentRuntimeArn}/ws
