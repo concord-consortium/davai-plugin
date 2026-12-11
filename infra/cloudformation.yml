@@ -242,6 +242,14 @@ Resources:
             Resource:
               - !GetAtt AgentRuntime.AgentRuntimeArn
               - !Sub '${AgentRuntime.AgentRuntimeArn}/runtime-endpoint/*'
+          # CloudFormation reads the roles to resolve their !GetAtt ...Arn during
+          # every update, a promotion included, even when the roles don't change.
+          - Sid: ReadStackRoles
+            Effect: Allow
+            Action: iam:GetRole
+            Resource:
+              - !GetAtt RuntimeExecutionRole.Arn
+              - !GetAtt UnauthenticatedRole.Arn
           # UpdateAgentRuntime passes the runtime its execution role.
           - Sid: PassExecutionRole
             Effect: Allow
