@@ -27,6 +27,7 @@ AWS CLI (profile `agentcore`). The earlier hand-rolled resources (runtime
 | Cognito Identity Pool | `us-east-1:f9ef35df-041f-4731-813f-67e998dbc98f` (unauthenticated, **classic flow**) |
 | Unauth role | `davai-agentcore-staging-unauth` — may ONLY `InvokeAgentRuntime` / `InvokeAgentRuntimeWithWebSocketStream` on this runtime |
 | WebSocket endpoint | `wss://bedrock-agentcore.us-east-1.amazonaws.com/runtimes/<url-encoded runtime ARN>/ws` |
+| Deployer policy | `arn:aws:iam::816253370536:policy/davai-agentcore-staging-deployer` (attach to people who run `deploy.sh`) |
 
 ECR repo `davai-agentcore-backend` predates the stack and is referenced via the `ImageUri`
 parameter. The secrets `davai-agentcore/{openai,anthropic,google}-api-key` are outside the stack.
@@ -36,9 +37,7 @@ They were created on 2026-11-23 from the keys the stack already had, so the keys
 ```bash
 ./infra/deploy.sh staging <image-uri>
 ```
-See [README.md](README.md). The live stack was created when the template took the provider keys
-as NoEcho parameters, and it still passes them to the runtime that way. The next deploy switches it
-to the secrets above, with no other step needed.
+See [README.md](README.md). The runtime reads the provider keys from the secrets above.
 
 ### Public browser access path (verified live 2026-08-07)
 Anonymous client → Cognito `GetId` + `GetOpenIdToken` → `sts:AssumeRoleWithWebIdentity`
