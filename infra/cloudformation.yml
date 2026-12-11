@@ -186,8 +186,8 @@ Resources:
 
   # ------------------------------------------------------------- deployers
   # What a person needs to run infra/deploy.sh, promote.sh and status.sh on this
-  # stack. Attach it to their IAM user (directly, since many users are at the
-  # 10-group limit); the stack keeps it in step with the resources it creates.
+  # stack. Attach it to the people who deploy (see infra/README.md); the stack
+  # keeps it in step with the resources it creates.
   #
   # Deploys run with the deployer's own credentials (the stack has no service
   # role), so this only covers changes to the runtime and the production
@@ -195,6 +195,10 @@ Resources:
   # policy) or the identity pool needs someone with IAM rights to deploy it.
   # That is on purpose: a deployer who could edit this policy or the roles could
   # grant themselves anything.
+  #
+  # ManagedPolicyName and Description are create-only. Changing either makes
+  # CloudFormation replace the policy, which it refuses to do for a named
+  # resource. A replacement would also detach everyone attached by hand.
   DeployerPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
@@ -227,8 +231,8 @@ Resources:
               - bedrock-agentcore:ListAgentRuntimeVersions
             Resource: '*'
           # UpdateAgentRuntimeEndpoint is authorized against both the runtime
-          # and the endpoint. DEFAULT can't be updated, so this only reaches
-          # the production endpoint.
+          # and the endpoint. This allows every endpoint of this runtime:
+          # DEFAULT, which follows the newest version, and production.
           - Sid: UpdateThisRuntime
             Effect: Allow
             Action:
