@@ -184,6 +184,50 @@ describe("AssistantModel streaming busy-state", () => {
     expect(store.currentStreamingMessageId).toBeNull();
   });
 
+  it("tells the user when the turn fails, and clears the busy state", async () => {
+    const store = createStore();
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    WsTransportMock.mockImplementationOnce(() => ({
+      runTurn: jest.fn().mockRejectedValueOnce(new Error("server error")),
+      cancel: jest.fn(),
+      close: jest.fn(),
+    }));
+
+    await store.handleMessageSubmit("hello");
+
+    const last = store.transcriptStore.messages[store.transcriptStore.messages.length - 1];
+    expect(last.speaker).toBe(DAVAI_SPEAKER);
+    expect(last.messageContent.content).toBe("Sorry, I ran into an error processing that request.");
+    // Kept out of the conversation that is replayed to the model.
+    expect(last.messageContent.kind).toBe("announcement");
+    expect(store.isLoadingResponse).toBe(false);
+    expect(store.showLoadingIndicator).toBe(false);
+    expect(store.currentMessageId).toBeNull();
+    errorSpy.mockRestore();
+  });
+
+  it("does not report an error for a cancelled turn that later fails", async () => {
+    const store = createStore();
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    let fail: (e: Error) => void = () => undefined;
+    WsTransportMock.mockImplementationOnce(() => ({
+      runTurn: jest.fn(() => new Promise((_res, rej) => { fail = rej; })),
+      cancel: jest.fn(),
+      close: jest.fn(),
+    }));
+
+    const turn = store.handleMessageSubmit("hello");
+    await Promise.resolve();
+    store.handleCancel();
+    fail(new Error("WebSocket transport closed"));
+    await turn;
+
+    const contents = store.transcriptStore.messages.map((m) => m.messageContent.content);
+    expect(contents).toContain("I've cancelled processing your message.");
+    expect(contents).not.toContain("Sorry, I ran into an error processing that request.");
+    errorSpy.mockRestore();
+  });
+
   it("keeps pre-tool-call text on a mixed text+tool turn with streaming display off", async () => {
     const store = createStore();
     store.setStreamEnabled(false);
@@ -318,35 +362,6 @@ describe("handleMessageSubmitLocalLlm", () => {
     expect(store.messageQueue.length).toBe(1);
 
     await store.handleCancel();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(WsTransportMock).not.toHaveBeenCalled();
-    expect(store.messageQueue.length).toBe(0);
-
-    release("done"); // let the abandoned first turn settle so the test can exit cleanly
-    await first.catch(() => undefined);
-  });
-
-  it("createThread (reset) also drops a queued local message instead of leaking it to the server", async () => {
-    // createThread already bumps turnEpoch (invalidating the in-flight local turn — it has no
-    // currentMessageId to gate the handleCancel branch above, since only the SERVER path sets
-    // that). It must also clear messageQueue, the way handleCancel and setLlmId both do: a queued
-    // local message would otherwise survive the reset and fall through to the shared
-    // afterCreate/onSnapshot reactor (hardcoded to the server's handleMessageSubmit) the moment
-    // isLoadingResponse flips to false, leaking a local-turn message to the server path.
-    const store = createLocalStore();
-    let release: (v: string) => void = () => undefined;
-    (runLocalTurn as jest.Mock).mockImplementationOnce(
-      () => new Promise((res) => { release = res; })
-    );
-
-    const first = store.handleMessageSubmitLocalLlm("first");
-    await Promise.resolve();
-    await store.handleMessageSubmitLocalLlm("second"); // queued while "first" is in flight
-    expect(store.messageQueue.length).toBe(1);
-
-    await store.createThread();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -1713,7 +1728,6 @@ describe("handleCancel", () => {
     await store.handleCancel();
 
     expect(firstTransport().cancel).toHaveBeenCalledTimes(1);
-    expect(store.isCancelling).toBe(false);
   });
 });
 

@@ -43,7 +43,6 @@ const MockAssistantModel = types
     transcriptStore: ChatTranscriptModel
   })
   .actions((self) => ({
-    createThread: jest.fn(),
     deleteThread: jest.fn(),
     runLocalEvalTurns: runLocalEvalTurnsSpy,
     setEffort: assistantSetEffortSpy
