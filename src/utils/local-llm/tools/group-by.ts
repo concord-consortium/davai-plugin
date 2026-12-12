@@ -94,7 +94,7 @@ export const groupByTool: ILocalTool = {
       values: { name: newCollectionName, title: newCollectionName, parent: "_root_" },
     });
     if (createRes?.success === false) {
-      // Documented shape is a top-level `error` (sam-server/src/text/codap-api-documentation.ts);
+      // Documented shape is a top-level `error` (backend/src/agent/text/codap-api-documentation.ts);
       // fall back to values.error for tolerance against older/nested response shapes.
       const reason = createRes?.error ?? createRes?.values?.error ?? "unknown reason";
       return `Could not group "${dataContextName}" by ${attributeName}: ${reason}. The document is unchanged.`;

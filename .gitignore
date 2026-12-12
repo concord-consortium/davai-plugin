@@ -20,3 +20,6 @@ npm-error.log*
 
 # Environment
 .env
+
+# Local leftovers of the removed SAM server (env files with secrets, build output)
+/sam-server/
