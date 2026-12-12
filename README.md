@@ -10,9 +10,8 @@ The code consists of a React-based client app (in `/src`) and a backend (in `/ba
 
 1. Clone this repo and `cd` into it
 2. Run `npm install` to pull dependencies
-3. Copy `.env.example` to `.env` (the build fails without it)
-4. Run `npm start` to run `webpack-dev-server` in development mode with hot module replacement
-5. Load the plugin into CODAP (see [Testing the plugin in CODAP](#testing-the-plugin-in-codap) below)
+3. Run `npm start` to run `webpack-dev-server` in development mode with hot module replacement
+4. Load the plugin into CODAP (see [Testing the plugin in CODAP](#testing-the-plugin-in-codap) below)
 
 To work on the client without any server or API keys, enable development mode (append `?mode=development` to the plugin URL, or set `davai:mode | development` in local storage) and choose **Mock LLM** from the model picker in the Developer Options panel. In mock mode the client returns canned assistant replies and never calls the server — ideal for UI, sonification, voice input, and CODAP-integration work. A local build talks to the staging backend by default, so picking a real model exercises a real LLM (see [Environments and the LLM backend](#environments-and-the-llm-backend)).
 
@@ -61,11 +60,9 @@ The backend a build talks to is fixed when it is built, from where the build wil
 | `main` (`branch/main/`) | production stack, `DEFAULT` endpoint (the newest backend version, where release candidates are tested) |
 | Other branches, and local builds (`npm start` / `npm run build`) | staging stack |
 
-The stacks' coordinates are public values in that file, so a local build needs no credentials to reach staging, only the `.env` file from the initial steps.
+The stacks' coordinates are public values in that file, so a local build needs no credentials and no `.env` file to reach staging.
 
-To use a different backend locally, set `WS_SERVER_URL` in your `.env` file (gitignored; copy `.env.example`) and restart the dev server. It can point at the backend container running on your machine (see [backend/README.md](backend/README.md)) or at the bridge in [`scripts/agentcore-bridge.mjs`](scripts/agentcore-bridge.mjs), which reaches a deployed backend with your own AWS credentials.
-
-The build still requires `LANGCHAIN_SERVER_URL` and `AUTH_TOKEN` to be set. They belong to the older polling transport (`TRANSPORT=poll`), whose server has been removed, so the values in `.env.example` are enough. `AUTH_TOKEN` is also sent to a `WS_SERVER_URL` backend that checks `DAVAI_API_SECRET`.
+To use a different backend locally, set `WS_SERVER_URL` in a `.env` file (gitignored; see `.env.example`) and restart the dev server. It can point at the backend container running on your machine (see [backend/README.md](backend/README.md)) or at the bridge in [`scripts/agentcore-bridge.mjs`](scripts/agentcore-bridge.mjs), which reaches a deployed backend with your own AWS credentials. If that backend checks `DAVAI_API_SECRET`, set `AUTH_TOKEN` to the same value.
 
 ### Two independent choices when developing
 

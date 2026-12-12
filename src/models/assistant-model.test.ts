@@ -2,12 +2,8 @@ import { types } from "mobx-state-tree";
 import { AssistantModel } from "./assistant-model";
 import { ChatTranscriptModel } from "./chat-transcript-model";
 import { GraphSonificationModel } from "./graph-sonification-model";
-import { postMessage } from "../utils/llm-utils";
 import { DAVAI_SPEAKER, USER_SPEAKER } from "../constants";
 
-jest.mock("../utils/llm-utils", () => ({
-  postMessage: jest.fn(),
-}));
 jest.mock("../utils/ws-transport", () => ({
   WsTransport: jest.fn().mockImplementation(() => ({
     // Never resolves: a submitted turn stays "in flight" so cancel paths can be exercised.
@@ -63,7 +59,17 @@ import { dispatchTool } from "../utils/local-llm/tools";
 import { buildSchemaDigest, buildGraphSeed } from "../utils/local-llm/local-llm-prefetch";
 import { getTrimmedGraphDetails, getGraphDetails } from "../utils/codap-api-utils";
 
-const mockedPostMessage = postMessage as jest.MockedFunction<typeof postMessage>;
+const WsTransportMock = WsTransport as unknown as jest.Mock;
+
+// The next transport created resolves its runTurn calls with these outputs, in order.
+const mockTurns = (...outputs: any[]) => {
+  const runTurn = jest.fn();
+  outputs.forEach((output) => runTurn.mockResolvedValueOnce(output));
+  WsTransportMock.mockImplementationOnce(() => ({ runTurn, cancel: jest.fn(), close: jest.fn() }));
+  return runTurn;
+};
+
+const firstTransport = () => WsTransportMock.mock.results[0].value;
 
 const createStore = () => {
   const transcriptStore = ChatTranscriptModel.create({ messages: [] });
@@ -77,29 +83,27 @@ describe("AssistantModel streaming busy-state", () => {
 
   it("queues a second message instead of starting a concurrent request while one is in flight", async () => {
     const store = createStore();
-    // Every postMessage call parks on a never-resolving promise, so the first submit
-    // stays "in flight" right after it sets isLoadingResponse = true. (We never await
-    // the submits — the queued path returns immediately; a buggy concurrent path would
-    // park on its own postMessage call, which the call-count assertion catches.)
-    mockedPostMessage.mockReturnValue(new Promise<Response>(() => { /* never resolves */ }));
-
+    // The default transport's runTurn never resolves, so the first submit stays "in
+    // flight" right after it sets isLoadingResponse = true. (We never await the submits:
+    // the queued path returns immediately; a buggy concurrent path would start its own
+    // turn, which the call-count assertion catches.)
     store.handleMessageSubmit("first");
     await Promise.resolve();
     expect(store.isLoadingResponse).toBe(true);
-    expect(mockedPostMessage).toHaveBeenCalledTimes(1);
+    expect(firstTransport().runTurn).toHaveBeenCalledTimes(1);
 
-    // A second submit while busy must NOT start another job (which would overwrite
-    // currentMessageId and corrupt polling/cancel); it should be queued for later.
+    // A second submit while busy must NOT start another turn (which would overwrite
+    // currentMessageId and corrupt cancel); it should be queued for later.
     store.handleMessageSubmit("second");
     await Promise.resolve();
 
-    expect(mockedPostMessage).toHaveBeenCalledTimes(1);
+    expect(WsTransportMock).toHaveBeenCalledTimes(1);
+    expect(firstTransport().runTurn).toHaveBeenCalledTimes(1);
     expect(store.messageQueue.slice()).toContain("second");
   });
 
   it("still reports isResponding while streaming after the Processing indicator is cleared", async () => {
     const store = createStore();
-    mockedPostMessage.mockReturnValue(new Promise<Response>(() => { /* never resolves */ }));
 
     store.handleMessageSubmit("hello");
     await Promise.resolve();
@@ -120,9 +124,7 @@ describe("AssistantModel streaming busy-state", () => {
 
   it("logs a single 'Completed response time' and no legacy 'Response time' on completion", async () => {
     const store = createStore();
-    mockedPostMessage
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ messageId: "m1" }) } as Response) // submit
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "completed", output: { response: "Hi there." } }) } as Response); // status poll
+    mockTurns({ response: "Hi there." });
 
     await store.handleMessageSubmit("hello");
 
@@ -136,9 +138,7 @@ describe("AssistantModel streaming busy-state", () => {
 
   it("emits a 'Begin response time' for a non-streamed completion (paired with Completed)", async () => {
     const store = createStore();
-    mockedPostMessage
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ messageId: "m1" }) } as Response) // submit
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "completed", output: { response: "Hi there." } }) } as Response); // status poll
+    mockTurns({ response: "Hi there." });
 
     await store.handleMessageSubmit("hello");
 
@@ -154,9 +154,7 @@ describe("AssistantModel streaming busy-state", () => {
     // DAVAI message", so the timing debug rows must not be appended after the response.
     const store = createStore();
     store.setStreamEnabled(false);
-    mockedPostMessage
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ messageId: "m1" }) } as Response) // submit
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "completed", output: { response: "Hi there." } }) } as Response); // status poll
+    mockTurns({ response: "Hi there." });
 
     await store.handleMessageSubmit("hello");
 
@@ -169,10 +167,14 @@ describe("AssistantModel streaming busy-state", () => {
   it("finalizes the in-progress streaming message if the turn throws after streaming started", async () => {
     const store = createStore();
     store.setStreamEnabled(true);
-    mockedPostMessage
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ messageId: "m1" }) } as Response) // submit
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "streaming", output: { response: "Partial..." } }) } as Response) // streamed chunk
-      .mockResolvedValueOnce({ ok: false, statusText: "Boom" } as Response); // next status fetch throws
+    WsTransportMock.mockImplementationOnce(() => ({
+      runTurn: jest.fn((_input: any, handlers: { onToken: (text: string) => void }) => {
+        handlers.onToken("Partial...");
+        return Promise.reject(new Error("Boom"));
+      }),
+      cancel: jest.fn(),
+      close: jest.fn(),
+    }));
 
     await store.handleMessageSubmit("hello");
 
@@ -182,51 +184,25 @@ describe("AssistantModel streaming busy-state", () => {
     expect(store.currentStreamingMessageId).toBeNull();
   });
 
-  it("does not time out while the server reports streaming progress, even with streaming display off", async () => {
-    const store = createStore();
-    store.setStreamEnabled(false); // streaming display OFF — server still reports streaming status
-
-    // Advance the clock 30s on each status poll, so the 60s idle budget would expire after
-    // a couple of no-progress polls unless streaming statuses are counted as progress.
-    let now = 0;
-    const nowSpy = jest.spyOn(performance, "now").mockImplementation(() => now);
-    const streaming = (resp: string) =>
-      ({ ok: true, json: async () => { now += 30_000; return { status: "streaming", output: { response: resp } }; } } as unknown as Response);
-
-    mockedPostMessage
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ messageId: "m1" }) } as Response) // submit
-      .mockResolvedValueOnce(streaming("a"))
-      .mockResolvedValueOnce(streaming("ab"))
-      .mockResolvedValueOnce(streaming("abc"))
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "completed", output: { response: "done" } }) } as Response);
-
-    await store.handleMessageSubmit("hello");
-
-    expect(store.transcriptStore.messages.some((m) => m.messageContent.content === "done")).toBe(true);
-    expect(store.transcriptStore.messages.some((m) => m.messageContent.description === "Polling expired before response received")).toBe(false);
-
-    nowSpy.mockRestore();
-  });
-
   it("keeps pre-tool-call text on a mixed text+tool turn with streaming display off", async () => {
     const store = createStore();
     store.setStreamEnabled(false);
     store.setLlmId(JSON.stringify({ id: "gpt-4o-mini", provider: "OpenAI" })); // non-mock, so tool output is sent
-    mockedPostMessage
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ messageId: "m1" }) } as Response) // message submit
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "completed", output: {
+    const runTurn = mockTurns(
+      {
         status: "requires_action", tool_call_id: "t1", type: "x",
         request: { status: "error", error: "nope" }, // error request → forwarded without a CODAP round-trip
         response: "Here is the explanation." // pre-tool text the server attached
-      } }) } as Response) // status: tool call carrying pre-tool text
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ messageId: "m2" }) } as Response) // tool-output submit
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "completed", output: { response: "Final answer." } }) } as Response); // tool status
+      },
+      { response: "Final answer." } // the turn's result after the tool output is sent
+    );
 
     await store.handleMessageSubmit("hello");
 
     const contents = store.transcriptStore.messages.map((m) => m.messageContent.content);
     expect(contents).toContain("Here is the explanation."); // pre-tool text not dropped
     expect(contents).toContain("Final answer.");
+    expect(runTurn.mock.calls.map(([input]) => input.kind)).toEqual(["message", "tool"]);
   });
 });
 
@@ -238,10 +214,9 @@ describe("AssistantModel effort", () => {
   it("includes the effort in the message request body", async () => {
     const store = createStore();
     store.setEffort("low");
-    mockedPostMessage.mockReturnValue(new Promise<Response>(() => { /* never resolves */ })); // park after submit
     store.handleMessageSubmit("hi");
     await Promise.resolve();
-    const body = mockedPostMessage.mock.calls[0][0];
+    const body = firstTransport().runTurn.mock.calls[0][0];
     expect(body.effort).toBe("low");
   });
 });
@@ -279,7 +254,7 @@ describe("handleMessageSubmitLocalLlm", () => {
     expect(last?.speaker).toBe(DAVAI_SPEAKER);
     expect(last?.messageContent.content).toBe("A local description.");
     // No server round-trip on the local path.
-    expect(mockedPostMessage).not.toHaveBeenCalled();
+    expect(WsTransportMock).not.toHaveBeenCalled();
   });
 
   it("replies with a WebGPU explanation when WebGPU is unavailable", async () => {
@@ -346,7 +321,7 @@ describe("handleMessageSubmitLocalLlm", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(mockedPostMessage).not.toHaveBeenCalled();
+    expect(WsTransportMock).not.toHaveBeenCalled();
     expect(store.messageQueue.length).toBe(0);
 
     release("done"); // let the abandoned first turn settle so the test can exit cleanly
@@ -375,7 +350,7 @@ describe("handleMessageSubmitLocalLlm", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(mockedPostMessage).not.toHaveBeenCalled();
+    expect(WsTransportMock).not.toHaveBeenCalled();
     expect(store.messageQueue.length).toBe(0);
 
     release("done"); // let the abandoned first turn settle so the test can exit cleanly
@@ -387,9 +362,8 @@ describe("handleMessageSubmitLocalLlm", () => {
     // races the result frame across the AgentCore hop. When the REAL result arrives
     // after handleCancel, the suspended turn must discard it — not render it.
     const store = createStore();
-    store.setUseWebSocket(true);
     let release: (v: any) => void = () => undefined;
-    (WsTransport as jest.Mock).mockImplementationOnce(() => ({
+    WsTransportMock.mockImplementationOnce(() => ({
       runTurn: jest.fn(() => new Promise((res) => { release = res; })),
       cancel: jest.fn(),
       close: jest.fn(),
@@ -411,9 +385,8 @@ describe("handleMessageSubmitLocalLlm", () => {
 
   it("does not execute a tool call from a WS result that arrives after cancel", async () => {
     const store = createStore();
-    store.setUseWebSocket(true);
     let release: (v: any) => void = () => undefined;
-    (WsTransport as jest.Mock).mockImplementationOnce(() => ({
+    WsTransportMock.mockImplementationOnce(() => ({
       runTurn: jest.fn(() => new Promise((res) => { release = res; })),
       cancel: jest.fn(),
       close: jest.fn(),
@@ -1723,18 +1696,15 @@ describe("refreshGraphList: refills graphs WITHOUT the selectNewest side effect"
   });
 });
 
-describe("handleCancel over WebSocket", () => {
+describe("handleCancel", () => {
   afterEach(() => {
     jest.clearAllMocks();
   });
 
-  it("sends the cancel over the socket instead of POSTing to the legacy cancel endpoint", async () => {
+  it("sends the cancel over the socket", async () => {
     const store = createStore();
-    store.setUseWebSocket(true);
-    // If the legacy HTTP path were (wrongly) taken, let it complete instead of hanging the test.
-    mockedPostMessage.mockResolvedValue({ ok: true, json: async () => ({}) } as Response);
 
-    // Park a turn in flight over the WS transport (the mocked runTurn never resolves);
+    // Park a turn in flight (the mocked runTurn never resolves);
     // submitting sets currentMessageId, the gate on handleCancel's server branch.
     store.handleMessageSubmit("hello");
     await Promise.resolve();
@@ -1742,9 +1712,7 @@ describe("handleCancel over WebSocket", () => {
 
     await store.handleCancel();
 
-    const transport = (WsTransport as unknown as jest.Mock).mock.results[0].value;
-    expect(transport.cancel).toHaveBeenCalledTimes(1);
-    expect(mockedPostMessage).not.toHaveBeenCalled();
+    expect(firstTransport().cancel).toHaveBeenCalledTimes(1);
     expect(store.isCancelling).toBe(false);
   });
 });
