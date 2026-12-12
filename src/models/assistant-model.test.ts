@@ -1738,7 +1738,7 @@ describe("handleCancel debug log", () => {
 
   it.each([
     [true, "Cancel request sent over WebSocket"],
-    [false, "Turn cancelled before it reached the server"],
+    [false, "Turn cancelled locally; no cancel frame sent"],
   ])("when the transport reports sent=%s, logs '%s'", async (sent, description) => {
     const store = createStore();
     WsTransportMock.mockImplementationOnce(() => ({

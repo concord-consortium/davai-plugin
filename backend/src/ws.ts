@@ -11,8 +11,10 @@
 //   { type: "result", output }          terminal; output is { response } or a
 //                                        { status: "requires_action", ... } payload
 //   { type: "error",  error }
+//   A turn's frames also carry its turnId, when the turn was sent with one.
 // Client -> server frames:
-//   a TurnInput ({ llmId, threadId, message, ... } or { kind: "tool", ... })
+//   a TurnInput ({ llmId, threadId, message, ... } or { kind: "tool", ... }),
+//     optionally with a numeric turnId
 //   { type: "cancel" }                  abort the in-flight turn on this socket
 
 import { WebSocketServer } from "ws";
@@ -136,8 +138,12 @@ export function attachWebSocket(server: Server): WebSocketServer {
         }
       }
 
+      // Echoed on every frame of this turn. An aborted turn can end after the turn
+      // that superseded it, so the client needs to tell their frames apart.
+      const turnTag = typeof frame.turnId === "number" ? { turnId: frame.turnId } : {};
+
       const invalid = validateTurn(frame);
-      if (invalid) return send({ type: "error", error: invalid });
+      if (invalid) return send({ type: "error", error: invalid, ...turnTag });
 
       current?.abort(); // supersede any prior in-flight turn on this socket
       const controller = new AbortController();
@@ -146,13 +152,17 @@ export function attachWebSocket(server: Server): WebSocketServer {
       try {
         const output = await runTurn(frame as TurnInput, {
           signal: controller.signal,
-          onToken: (text) => send({ type: "token", text }),
+          onToken: (text) => send({ type: "token", text, ...turnTag }),
         });
         // A cancel that landed after the stream finished (runTurn only observes the
         // signal between chunks) still means cancelled: never ship the real output.
-        send({ type: "result", output: controller.signal.aborted ? { status: "cancelled" } : output });
+        send({
+          type: "result",
+          output: controller.signal.aborted ? { status: "cancelled" } : output,
+          ...turnTag,
+        });
       } catch (e) {
-        send({ type: "error", error: e instanceof Error ? e.message : String(e) });
+        send({ type: "error", error: e instanceof Error ? e.message : String(e), ...turnTag });
       } finally {
         if (current === controller) current = null;
       }

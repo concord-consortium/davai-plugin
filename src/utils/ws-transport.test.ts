@@ -346,7 +346,7 @@ describe("WsTransport.cancel", () => {
     expect(out).toEqual({ status: "cancelled" });
   });
 
-  it("does not give a cancelled turn's late frames to the next turn", async () => {
+  it("does not give a cancelled turn's late frames to the next turn (backend without turnId)", async () => {
     const t = new WsTransport(opts());
     MockWebSocket.onSend = (frame) => {
       if (frame.message === "hi") t.cancel();
@@ -366,6 +366,37 @@ describe("WsTransport.cancel", () => {
     const out = await t.runTurn({ ...baseTurn, message: "next" }, { onToken: (text) => tokens.push(text) });
     expect(out).toEqual({ response: "fresh" });
     expect(tokens).toEqual(["fresh"]);
+  });
+
+  it("keeps the next turn's result when it arrives before the cancelled turn's last frame", async () => {
+    // The backend starts the next turn without waiting for the aborted one to end, so
+    // their terminal frames can arrive in either order. It tags frames with turnId.
+    const t = new WsTransport(opts());
+    let cancelledTurnId = 0;
+    MockWebSocket.onSend = (frame) => {
+      if (frame.message !== "hi") return;
+      cancelledTurnId = frame.turnId;
+      t.cancel();
+    };
+    await t.runTurn(baseTurn);
+
+    const tokens: string[] = [];
+    MockWebSocket.onSend = (frame, ws) => {
+      if (frame.message !== "next") return;
+      ws.emit({ type: "token", text: "fresh", turnId: frame.turnId });
+      ws.emit({ type: "token", text: "stale", turnId: cancelledTurnId });
+      ws.emit({ type: "result", output: { response: "fresh" }, turnId: frame.turnId });
+      ws.emit({ type: "result", output: { status: "cancelled" }, turnId: cancelledTurnId });
+    };
+    const out = await t.runTurn({ ...baseTurn, message: "next" }, { onToken: (text) => tokens.push(text) });
+    expect(out).toEqual({ response: "fresh" });
+    expect(tokens).toEqual(["fresh"]);
+
+    // The cancelled turn's late terminal frame doesn't disturb the turn after that.
+    MockWebSocket.onSend = (frame, ws) => {
+      if (frame.message === "third") ws.emit({ type: "result", output: { response: "third" }, turnId: frame.turnId });
+    };
+    expect(await t.runTurn({ ...baseTurn, message: "third" })).toEqual({ response: "third" });
   });
 
   it("cancels a turn that is still connecting without sending it", async () => {

@@ -877,7 +877,7 @@ export const AssistantModel = types
           const sent = self.wsTransport?.cancel() ?? false;
           self.currentMessageId = null;
           self.addDbgMsg(
-            sent ? "Cancel request sent over WebSocket" : "Turn cancelled before it reached the server",
+            sent ? "Cancel request sent over WebSocket" : "Turn cancelled locally; no cancel frame sent",
             cancelledId
           );
         }
