@@ -1731,6 +1731,31 @@ describe("handleCancel", () => {
   });
 });
 
+describe("handleCancel debug log", () => {
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it.each([
+    [true, "Cancel request sent over WebSocket"],
+    [false, "Turn cancelled before it reached the server"],
+  ])("when the transport reports sent=%s, logs '%s'", async (sent, description) => {
+    const store = createStore();
+    WsTransportMock.mockImplementationOnce(() => ({
+      runTurn: jest.fn(() => new Promise(() => { /* never resolves */ })),
+      cancel: jest.fn(() => sent),
+      close: jest.fn(),
+    }));
+    store.handleMessageSubmit("hello");
+    await Promise.resolve();
+
+    store.handleCancel();
+
+    const descriptions = store.transcriptStore.messages.map((m) => m.messageContent.description);
+    expect(descriptions).toContain(description);
+  });
+});
+
 describe("session usage accumulation", () => {
   it("accumulates usage per model and prices the session (caching-aware)", () => {
     const store = createStore();

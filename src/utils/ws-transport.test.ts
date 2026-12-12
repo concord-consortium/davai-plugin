@@ -333,24 +333,56 @@ describe("failure and timeout handling", () => {
 describe("WsTransport.cancel", () => {
   beforeEach(reset);
 
-  it("sends a cancel frame on the open socket while a turn is in flight", async () => {
+  it("sends a cancel frame and settles the turn without waiting for the server", async () => {
     const t = new WsTransport(opts());
-    // Script the server: when the turn frame arrives, the client cancels mid-turn and
-    // the server acknowledges the abort with a cancelled result (mirrors backend ws.ts).
-    MockWebSocket.onSend = (frame, ws) => {
-      if (frame.message === "hi") {
-        t.cancel();
-        ws.emit({ type: "result", output: { status: "cancelled" } });
-      }
+    let sent: boolean | undefined;
+    // The server never answers: the turn must still settle.
+    MockWebSocket.onSend = (frame) => {
+      if (frame.message === "hi") sent = t.cancel();
     };
     const out = await t.runTurn(baseTurn);
+    expect(sent).toBe(true);
     expect(MockWebSocket.sent).toContainEqual({ type: "cancel" });
     expect(out).toEqual({ status: "cancelled" });
   });
 
-  it("is a no-op when no socket is open", () => {
+  it("does not give a cancelled turn's late frames to the next turn", async () => {
     const t = new WsTransport(opts());
-    expect(() => t.cancel()).not.toThrow();
+    MockWebSocket.onSend = (frame) => {
+      if (frame.message === "hi") t.cancel();
+    };
+    await t.runTurn(baseTurn);
+
+    const tokens: string[] = [];
+    MockWebSocket.onSend = (frame, ws) => {
+      if (frame.message !== "next") return;
+      // The cancelled turn's last token and its terminal frame arrive first
+      // (mirrors backend ws.ts, which always ends an aborted turn with a result).
+      ws.emit({ type: "token", text: "stale" });
+      ws.emit({ type: "result", output: { status: "cancelled" } });
+      ws.emit({ type: "token", text: "fresh" });
+      ws.emit({ type: "result", output: { response: "fresh" } });
+    };
+    const out = await t.runTurn({ ...baseTurn, message: "next" }, { onToken: (text) => tokens.push(text) });
+    expect(out).toEqual({ response: "fresh" });
+    expect(tokens).toEqual(["fresh"]);
+  });
+
+  it("cancels a turn that is still connecting without sending it", async () => {
+    const t = new WsTransport(opts());
+    const turn = t.runTurn(baseTurn); // the mock socket opens on a later microtask
+    expect(t.cancel()).toBe(false);
+    expect(await turn).toEqual({ status: "cancelled" });
+    expect(MockWebSocket.sent).toEqual([]);
+
+    // The transport is usable afterwards.
+    MockWebSocket.onSend = (_frame, ws) => ws.emit({ type: "result", output: { response: "ok" } });
+    expect(await t.runTurn(baseTurn)).toEqual({ response: "ok" });
+  });
+
+  it("is a no-op when no turn is in flight", () => {
+    const t = new WsTransport(opts());
+    expect(t.cancel()).toBe(false);
     expect(MockWebSocket.sent).toEqual([]);
   });
 });
