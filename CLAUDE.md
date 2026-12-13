@@ -6,9 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 DAVAI (Data Analysis through Voice and Artificial Intelligence) is a CODAP plugin that helps blind/low-vision users work with graphs and datasets through voice, chat, and audio (sonification). It consists of:
 - A React client app in `/src` (the plugin that loads inside CODAP).
-- An AWS SAM / Lambda backend in `/sam-server` that brokers all LLM calls.
+- A backend in `/backend` that brokers all LLM calls: a container that runs on AWS Bedrock AgentCore.
 
-The client never talks to an LLM provider directly — it posts to the server, which routes to the configured provider (OpenAI, Google/Gemini, or Anthropic) via LangChain/LangGraph.
+The client never talks to an LLM provider directly — it sends each turn to the backend, which routes to the configured provider (OpenAI, Google/Gemini, or Anthropic) via LangChain/LangGraph.
 
 ## Commands
 
@@ -44,34 +44,36 @@ npm run lint:fix             # Auto-fix lint issues
 npm run lint:build           # Strict lint config used in CI (.eslintrc.build.js)
 ```
 
-### Server (`/sam-server`)
-Has its own `package.json`/`node_modules` — run `npm install` inside `sam-server/` first.
+### Backend (`/backend`)
+Has its own `package.json`/`node_modules` — run `npm install` inside `backend/` first.
 ```bash
-npm test                     # Server unit tests (run from sam-server/)
-npm run sam:build            # Build the SAM application
-npm run sam:deploy           # Guided deploy to AWS (prod stack: davai-server)
-npm run sam:deploy:staging-a # Deploy to staging-a (also staging-b)
+npm test                     # Backend unit tests (run from backend/)
+npm run typecheck            # tsc --noEmit
+npm run build                # esbuild bundle -> dist/server.cjs
+npm run test:ws              # WebSocket smoke test with a scripted agent (build first)
 ```
-The `/sam-server` backend is deployed manually — CI never deploys it. See [docs/deploy.md](docs/deploy.md).
+The backend is deployed manually with the scripts in `infra/` — CI never deploys it. See [infra/README.md](infra/README.md).
 
 ## Architecture
 
-### Client ⇄ server request lifecycle (the core flow)
-LLM requests are **asynchronous and polled**, not request/response. Driven from `assistant-model.ts`:
-1. Client POSTs to the `message` (or `tool`) endpoint via `postMessage()` in `src/utils/llm-utils.ts`. Server returns a `messageId`.
-2. Server (`sam-server/src/handlers/message.ts`) writes a job row to Postgres (`jobs` table) and enqueues `{messageId}` to SQS.
-3. `job-processor.ts` (SQS-triggered Lambda) runs the LLM call via LangGraph and writes the result back to the job row.
-4. Client polls the `status?messageId=...` endpoint until `status` is `completed` / `cancelled` / it times out.
-5. Tool calls (`requires_action`) repeat the same submit-then-poll loop; `cancel.ts` cancels an in-flight job.
+### Client ⇄ backend request lifecycle (the core flow)
+Each chat thread holds one **WebSocket** to the backend. Driven from `assistant-model.ts`:
+1. `ensureTransport()` creates a `WsTransport` (`src/utils/ws-transport.ts`). To connect, `src/utils/agentcore-auth.ts` gets anonymous Cognito credentials and presigns a URL for the AgentCore runtime chosen by `src/utils/agentcore-config.ts`. The thread ID is the AgentCore session ID, which pins the thread to one microVM.
+2. The client sends a turn as one frame. The backend (`backend/src/ws.ts` → `backend/src/runner.ts`) runs the LangGraph agent and streams `{type:"token"}` frames, then a `{type:"result"}` frame.
+3. When the result is a tool call (`requires_action`), the client runs the CODAP operation and sends the result back on the same socket, and the turn continues.
+4. Cancel is a frame on the socket; the client also marks the turn dead so a late result is discarded.
+5. Conversation state lives in the microVM's memory. After a microVM idles out, the client replays its transcript on reconnect.
 
-`src/utils/llm-utils.ts` is just the HTTP client for these endpoints (plus helpers like base64→image). The actual **LLM provider abstraction lives server-side** in `sam-server/src/utils/llm-utils.ts`: `createModelInstance()` switches on `provider` to build a `ChatOpenAI` / `ChatGoogleGenerativeAI` / Anthropic model, and `getLangApp()` wraps it in a LangGraph app.
+`assistant-model.ts` also still contains an older HTTP polling path (`postMessage()` in `src/utils/llm-utils.ts`, on when `useWebSocket` is false). Its server has been removed, but **Jest runs this path** because `TRANSPORT` is unset in tests.
+
+The **LLM provider abstraction lives in the backend**, in `backend/src/agent/utils/llm-utils.ts`: `createModelInstance()` switches on `provider` to build a `ChatOpenAI` / `ChatGoogleGenerativeAI` / Anthropic model, and `getLangApp()` wraps it in a LangGraph app.
 
 ### LLM selection (`llmId`)
-`llmId` is a JSON **string**, e.g. `{"id":"gpt-4o-mini","provider":"OpenAI"}`. The list of selectable models is `llmList` in `app-config.json` (providers: `OpenAI`, `Google`, `Anthropic`, `Mock`). A `provider`/`id` of `Mock`/`mock` short-circuits everything: `assistant-model.ts` (`isAssistantMocked`) replies locally without hitting the server — useful for offline/dev work.
+`llmId` is a JSON **string**, e.g. `{"id":"gpt-4o-mini","provider":"OpenAI"}`. The list of selectable models is `llmList` in `app-config.json` (providers: `OpenAI`, `Google`, `Anthropic`, `Mock`). A `provider`/`id` of `Mock`/`mock` short-circuits everything: `assistant-model.ts` (`isAssistantMocked`) replies locally without contacting the backend — useful for offline/dev work.
 
 ### State management (MobX State Tree)
 - **RootStore** (`src/models/root-store.ts`)
-  - `assistantStore` (`AssistantModel`) — LLM threading, message submission/polling, chat transcript, mock handling.
+  - `assistantStore` (`AssistantModel`) — LLM threading, message submission, chat transcript, mock handling.
   - `sonificationStore` (`GraphSonificationModel`) — describes how a CODAP graph maps to audio.
   - `transportManager` (volatile, `transport-manager.ts`) — the Tone.js audio **playback transport** (panning, scheduling, play/pause). Volatile = not persisted. *(This is audio, not networking.)*
 
@@ -95,11 +97,12 @@ Nested settings: the UI saves only top-level keys, with nested values as JSON �
 
 ## Local development & environments
 
-See [README.md](README.md#environments-and-the-llm-server) and [docs/deploy.md](docs/deploy.md) for the full picture. Load-bearing points:
+See [README.md](README.md#environments-and-the-llm-backend), [infra/README.md](infra/README.md) and [docs/deploy.md](docs/deploy.md) for the full picture. Load-bearing points:
 
-- **Mock mode** runs the whole client with no server and no API keys: dev mode (`?mode=development`) → pick **Mock LLM**. It returns canned replies and never calls the server. Real LLM behavior requires pointing the client at a deployed server (staging or prod).
-- The server URL (`LANGCHAIN_SERVER_URL`) and `AUTH_TOKEN` are **baked in at build time** — no runtime override. Local builds read them from gitignored `.env`; CI builds read them from a single shared GitHub secret.
-- **CI deploys only the frontend.** The `/sam-server` backend is deployed **manually** (`npm run sam:deploy`, or `sam:deploy:staging-a` / `:staging-b` for the staging stacks) to three independent stacks. Consequently, deployed `main` and all CI branch previews currently talk to the **production** server.
+- **Mock mode** runs the whole client with no backend and no API keys: dev mode (`?mode=development`) → pick **Mock LLM**. It returns canned replies and never contacts the backend.
+- Which backend a build uses is **fixed at build time** from `DEPLOY_PATH` (`src/utils/agentcore-config.ts`): released versions (`version/…`) use the production stack's `production` endpoint, `main` uses the production stack's `DEFAULT` endpoint, and other branches and local builds use the staging stack. Setting `WS_SERVER_URL` in gitignored `.env` points a local build at a local backend container or `scripts/agentcore-bridge.mjs` instead.
+- The build still requires `LANGCHAIN_SERVER_URL` and `AUTH_TOKEN` (the polling path's settings); any value works.
+- **CI deploys only the frontend.** The backend is deployed **manually** with `infra/deploy.sh` and released with `infra/promote.sh`. Staging is in the QA account (AWS profile `agentcore`), production in the main account (default profile).
 
 ## Testing the plugin in CODAP
 

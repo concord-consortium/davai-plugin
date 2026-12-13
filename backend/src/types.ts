@@ -1,7 +1,6 @@
-// Turn inputs for the AgentCore container. These mirror the old server's
-// MessageJobInput / ToolJobInput (sam-server/src/types.ts) minus the
-// job/queue envelope — the client posts one of these to /invocations (or sends it
-// over /ws), and `threadId` doubles as the AgentCore runtimeSessionId.
+// Turn inputs for the AgentCore container. The client posts one of these to
+// /invocations (or sends it over /ws), and `threadId` doubles as the AgentCore
+// runtimeSessionId.
 
 export interface MessageTurnInput {
   kind?: "message";

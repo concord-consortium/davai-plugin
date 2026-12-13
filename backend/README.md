@@ -1,9 +1,8 @@
 # backend/ — DAVAI on AgentCore
 
-The DAVAI server as an AWS Bedrock AgentCore bring-your-own container. It runs the same LangGraph-JS
-agent as the SAM application in `sam-server/` (providers, prompt, tools, history trimming, tool-repair),
-but without the jobs table, SQS queue, RDS Postgres and status polling that the SAM version uses to pass
-state between Lambdas.
+The DAVAI server as an AWS Bedrock AgentCore bring-your-own container. It runs a LangGraph-JS agent
+(providers, prompt, tools, history trimming, tool-repair) and keeps each conversation's state in memory,
+with no database or queue.
 
 ```
 CODAP ──di=──▶ DAVAI client ──WebSocket──▶ AgentCore microVM (one per threadId)
@@ -32,7 +31,7 @@ As the actual container (AgentCore requires ARM64):
 
 ```bash
 docker build --platform linux/arm64 -t davai-backend .
-docker run --rm -p 8080:8080 --env-file .env davai-backend
+docker run --rm -p 8763:8080 --env-file .env davai-backend
 ```
 
 ### Tests
@@ -46,9 +45,6 @@ npm run test:ws:live   # the same checks against a real OpenAI model (needs OPEN
 `test:ws` runs the server with `DAVAI_FAKE_AGENT=1` (see `src/fake-agent.ts`), a scripted agent that
 exercises the streaming and tool round-trip protocol without an API key. CI runs the typecheck, the unit
 tests and `test:ws`.
-
-The unit tests are copies of the ones in `sam-server/src/utils/`, minus the Postgres mocks. While both
-servers exist, a test added to one copy isn't run against the other.
 
 ## Service contract
 
@@ -76,11 +72,10 @@ job and no new poll cycle.
 - **`src/ws.ts`** — the WebSocket transport, including frame chunking and re-seeding a thread after its
   microVM idles out.
 - **`src/runner.ts`** — one-turn orchestration: tool-repair self-heal, streaming accumulation and the
-  response shape, carried over from the SAM job processor.
+  response shape.
 - **`src/validate.ts`** — turn-input validation shared by both transports.
-- **`src/agent/`** — the agent, copied from `sam-server/src/`. The checkpointer is the intended
-  difference: `src/agent/utils/llm-utils.ts` uses an in-VM `MemorySaver` where `sam-server` uses
-  `PostgresSaver`.
+- **`src/agent/`** — the agent. `src/agent/utils/llm-utils.ts` builds the model and the LangGraph app,
+  with an in-VM `MemorySaver` as the checkpointer.
 
 **This rests on session affinity.** AgentCore pins every request carrying the same `runtimeSessionId` to
 the same microVM, so a thread's turns reach the process holding its conversation state. That state is

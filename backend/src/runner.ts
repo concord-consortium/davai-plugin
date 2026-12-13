@@ -1,10 +1,8 @@
 // Turn orchestration for the AgentCore container.
 //
-// This is the essence of the old reference/sam-server/src/handlers/job-processor.ts
-// (lines ~91-233) with the SQS/RDS plumbing removed: no jobs table, no queue, no
-// pg LISTEN. State lives in the in-VM MemorySaver keyed by thread_id. The turn
-// loop, tool-repair self-heal, streaming accumulation, and response shape are
-// preserved verbatim so the client sees identical outputs.
+// State lives in the in-VM MemorySaver keyed by thread_id: no jobs table, no queue.
+// Runs the turn loop, the tool-repair self-heal and streaming accumulation, and
+// builds the response the client expects.
 
 import { HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { getLangApp } from "./agent/utils/llm-utils.js";

@@ -27,7 +27,7 @@ export const updateGraphTool: ILocalTool = {
     const legendAttributeRaw = typeof args.legendAttribute === "string" && args.legendAttribute ? args.legendAttribute : undefined;
     const title = typeof args.title === "string" && args.title ? args.title : undefined;
 
-    // v1 is set-only: the CODAP API documentation (sam-server/src/text/codap-api-documentation.ts)
+    // v1 is set-only: the CODAP API documentation (backend/src/agent/text/codap-api-documentation.ts)
     // has no documented null/empty removal form for xAttributeName/yAttributeName/
     // legendAttributeName on a graph component — the only "remove" semantics documented anywhere
     // in that file are for Movable Value adornments, unrelated to axis/legend attributes. Rather
@@ -112,7 +112,7 @@ export const updateGraphTool: ILocalTool = {
       values,
     });
     if (res?.success === false) {
-      // Documented shape is a top-level `error` (sam-server/src/text/codap-api-documentation.ts);
+      // Documented shape is a top-level `error` (backend/src/agent/text/codap-api-documentation.ts);
       // fall back to values.error for tolerance against older/nested response shapes.
       const reason = res?.error ?? res?.values?.error ?? "unknown reason";
       return `Graph update failed: ${reason}.`;

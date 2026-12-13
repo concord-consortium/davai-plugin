@@ -97,7 +97,7 @@ export const updateAttributeTool: ILocalTool = {
         values,
       });
       if (res?.success === false) {
-        // Documented shape is a top-level `error` (sam-server/src/text/codap-api-documentation.ts);
+        // Documented shape is a top-level `error` (backend/src/agent/text/codap-api-documentation.ts);
         // fall back to values.error for tolerance against older/nested response shapes.
         const reason = res?.error ?? res?.values?.error ?? "unknown reason";
         return `Attribute update failed: ${reason}.`;

@@ -4,16 +4,17 @@ The Data Analysis through Voice and Artificial Intelligence (DAVAI) CODAP plugin
 
 ## Development
 
-The code consists of a React-based client app (in `/src`) and an AWS SAM / Lambda backend (in `/sam-server`) that brokers all LLM calls. During development you run the **client** locally; the **server** is a deployed AWS stack — you do not run it locally. See [Environments and the LLM server](#environments-and-the-llm-server) below.
+The code consists of a React-based client app (in `/src`) and a backend (in `/backend`) that brokers all LLM calls. The backend is a container that runs on AWS Bedrock AgentCore. During development you run the **client** locally, and by default it talks to the deployed staging backend. See [Environments and the LLM backend](#environments-and-the-llm-backend) below.
 
 ### Initial steps
 
 1. Clone this repo and `cd` into it
 2. Run `npm install` to pull dependencies
-3. Run `npm start` to run `webpack-dev-server` in development mode with hot module replacement
-4. Load the plugin into CODAP (see [Testing the plugin in CODAP](#testing-the-plugin-in-codap) below)
+3. Copy `.env.example` to `.env` (the build fails without it)
+4. Run `npm start` to run `webpack-dev-server` in development mode with hot module replacement
+5. Load the plugin into CODAP (see [Testing the plugin in CODAP](#testing-the-plugin-in-codap) below)
 
-To work on the client without any server or API keys, enable development mode (append `?mode=development` to the plugin URL, or set `davai:mode | development` in local storage) and choose **Mock LLM** from the model picker in the Developer Options panel. In mock mode the client returns canned assistant replies and never calls the server — ideal for UI, sonification, voice input, and CODAP-integration work. To exercise a real LLM, point the client at a deployed server (see [Environments and the LLM server](#environments-and-the-llm-server)).
+To work on the client without any server or API keys, enable development mode (append `?mode=development` to the plugin URL, or set `davai:mode | development` in local storage) and choose **Mock LLM** from the model picker in the Developer Options panel. In mock mode the client returns canned assistant replies and never calls the server — ideal for UI, sonification, voice input, and CODAP-integration work. A local build talks to the staging backend by default, so picking a real model exercises a real LLM (see [Environments and the LLM backend](#environments-and-the-llm-backend)).
 
 ## Testing the plugin in CODAP
 
@@ -46,43 +47,41 @@ If you need to point CODAP at a plugin URL that isn't covered by the proxy, you 
 3. In that window, open CODAP (e.g. `http://localhost:8080/app/`) and a sample document.
 4. In CODAP, go to **Options** > **Load web page** and enter `http://localhost:8080/?mode=development`.
 
-## Environments and the LLM server
+## Environments and the LLM backend
 
-All LLM calls go through the server in [`/sam-server`](sam-server), an AWS SAM / Lambda app; the client never calls an LLM provider directly. There are three independent, manually-deployed server stacks — **production**, **staging-a**, and **staging-b** — each with its own Lambdas, database, and secrets. See [docs/deploy.md](docs/deploy.md) for how each is deployed.
+All LLM calls go through the backend in [`/backend`](backend), a container running on AWS Bedrock AgentCore; the client never calls an LLM provider directly. The client connects to it over a WebSocket, as an anonymous user of a Cognito identity pool that may only invoke that backend. There are two manually deployed stacks, **staging** (QA account) and **production** (main account). See [infra/README.md](infra/README.md) for how they are deployed.
 
-### How the client picks a server
+### How the client picks a backend
 
-The client reads two values **at build time** and bakes them into the bundle (via webpack's `EnvironmentPlugin`):
+The backend a build talks to is fixed when it is built, from where the build will be deployed (`DEPLOY_PATH`; see [`src/utils/agentcore-config.ts`](src/utils/agentcore-config.ts)):
 
-- `LANGCHAIN_SERVER_URL` — the server's base URL
-- `AUTH_TOKEN` — must match that server stack's `DAVAI_API_SECRET`
+| Build | Backend |
+|---|---|
+| A released version (a version **tag**, `version/vX.Y.Z/`) | production stack, `production` endpoint |
+| `main` (`branch/main/`) | production stack, `DEFAULT` endpoint (the newest backend version, where release candidates are tested) |
+| Other branches, and local builds (`npm start` / `npm run build`) | staging stack |
 
-There is **no runtime override**: the server a build talks to is fixed when it is built. The values come from:
+The stacks' coordinates are public values in that file, so a local build needs no credentials to reach staging, only the `.env` file from the initial steps.
 
-- **Local builds** (`npm start` / `npm run build`): your `.env` file (gitignored — copy `.env.example`). Set `LANGCHAIN_SERVER_URL` + `AUTH_TOKEN` to the stack you want (commonly staging-a). Stack names are in [`sam-server/samconfig.toml`](sam-server/samconfig.toml); get the actual endpoint URLs and tokens from the team and **do not commit them**.
-- **CI builds**: chosen by git ref in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — **version tags** (production releases) use the prod `LANGCHAIN_SERVER_URL` / `AUTH_TOKEN` secrets; **all other refs (branches, including `main`)** use the `STAGING_LANGCHAIN_SERVER_URL` / `STAGING_AUTH_TOKEN` secrets (staging-a).
+To use a different backend locally, set `WS_SERVER_URL` in your `.env` file (gitignored; copy `.env.example`) and restart the dev server. It can point at the backend container running on your machine (see [backend/README.md](backend/README.md)) or at the bridge in [`scripts/agentcore-bridge.mjs`](scripts/agentcore-bridge.mjs), which reaches a deployed backend with your own AWS credentials.
+
+The build still requires `LANGCHAIN_SERVER_URL` and `AUTH_TOKEN` to be set. They belong to the older polling transport (`TRANSPORT=poll`), whose server has been removed, so the values in `.env.example` are enough. `AUTH_TOKEN` is also sent to a `WS_SERVER_URL` backend that checks `DAVAI_API_SECRET`.
 
 ### Two independent choices when developing
 
-1. **Mock vs. real LLM.** The `Mock` provider (selectable in Developer Options) makes the client return canned replies and never contact the server — fully client-side, no keys. Use it for UI, sonification, voice, and CODAP-integration work.
-2. **Which server a real-LLM build talks to.** Set `LANGCHAIN_SERVER_URL` in `.env` to a deployed **staging** stack (staging-a/b) for development and testing, or **prod**. You always run the client locally during development; only the server location changes.
+1. **Mock vs. real LLM.** The `Mock` provider (selectable in Developer Options) makes the client return canned replies and never contact the backend: fully client-side, no keys. Use it for UI, sonification, voice, and CODAP-integration work.
+2. **Which backend a real-LLM build talks to.** Staging by default; a local container or the bridge when `WS_SERVER_URL` is set.
 
-### Which server is each build using?
-
-- **Local `npm start` / `npm run build`** → wherever your `.env` says. **Point it at staging-a** — this is the recommended target for testing local changes against a real LLM. (Copy `.env.example`; get the staging-a `LANGCHAIN_SERVER_URL` + `AUTH_TOKEN` from the team, and do not commit them.)
-- **CI branch builds** (every branch, including `main`'s `branch/main/` preview) → **staging-a**. Pushing a branch produces a shareable preview at `…/davai-plugin/branch/<branch>/index.html` that talks to staging-a, so reviewers can try your changes end-to-end.
-- **CI release builds** (a version **tag**, promoted to the production `index.html` by the Release workflow) → **production**. This is the only build that talks to the prod server.
-
-In short: **all branches, including `main`, point at staging-a; only a tagged release points at prod.** The mapping is keyed on `github.ref` in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Pushing a branch produces a shareable preview at `…/davai-plugin/branch/<branch>/index.html` that talks to staging, so reviewers can try your changes end-to-end. The staging stack is shared: deploying a branch's backend there replaces what everyone else is testing against.
 
 ### Cutting a production release
 
-The **frontend** and the **sam-server** deploy through independent paths, and a tagged release's frontend points at the **prod** server — so **deploy the server before tagging**:
+The **frontend** and the **backend** deploy through independent paths, and a released frontend uses the production stack's `production` endpoint, so **promote the backend before tagging**:
 
-1. **Build & deploy the prod sam-server** for any server changes the release depends on: from `sam-server/`, run `npm run sam:build` then `npm run sam:deploy` (the `[default]` / prod stack). See [docs/deploy.md](docs/deploy.md).
-2. **Tag & release the frontend**: push a version tag (its CI build bakes in the **prod** server URL), then run the **Release** workflow (Actions → Release → Run workflow) to promote that tagged build to the production `index.html`.
+1. **Backend**: if the release depends on backend changes, deploy the new image to the production stack and test it on the `DEFAULT` endpoint (the `branch/main/` preview uses it). Then promote that version to the `production` endpoint. See [infra/README.md](infra/README.md).
+2. **Tag & release the frontend**: push a version tag, wait for its CI build, then run the **Release** workflow (Actions → Release → Run workflow) to promote that tagged build to the production `index.html`.
 
-If you tag before the prod server is updated, the freshly released production frontend will talk to an out-of-date prod server.
+If you tag before promoting, the released frontend talks to an older backend. See [docs/deploy.md](docs/deploy.md) for the details.
 
 ## Configuration Settings
 

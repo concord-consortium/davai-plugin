@@ -72,8 +72,9 @@ the plugin use its `production` endpoint, and builds of `main` use its `DEFAULT`
 | Deployer policy | `arn:aws:iam::612297603577:policy/davai-agentcore-production-deployer` (attach to people who run `deploy.sh` / `promote.sh`) |
 
 ECR repo `davai-agentcore-backend` (immutable tags) and the secrets
-`davai-agentcore/{openai,anthropic,google}-api-key` are outside the stack. The secrets were copied
-from the SAM server's `prod-*-api-key` secrets, so both backends use the same keys.
+`davai-agentcore/{openai,anthropic,google}-api-key` are outside the stack. The secrets hold copies
+of the keys in the former SAM server's `prod-*-api-key` secrets. They are separate secrets, so
+deleting the SAM ones doesn't affect this stack.
 
 Deploy with `./infra/deploy.sh production <image-uri>`, promote with `./infra/promote.sh <version>`
 (see [README.md](README.md)). Check both endpoints with:
@@ -89,5 +90,4 @@ aws cloudformation delete-stack --region us-east-1 --stack-name davai-agentcore-
 
 ## Production-hardening follow-ups (from the 2026-08-07 code review)
 Deliberately deferred to the production-stack work:
-- Per-identity throttling/quotas (WAF or Cognito-keyed) on top of the anonymous access model —
-  note the legacy SAM setup has the same exposure class (its AUTH_TOKEN ships in the public bundle).
+- Per-identity throttling/quotas (WAF or Cognito-keyed) on top of the anonymous access model.
