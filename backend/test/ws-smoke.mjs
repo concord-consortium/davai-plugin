@@ -17,12 +17,16 @@ function run() {
     let toolCallId = null;
     const fail = (m) => { try { ws.close(); } catch {} reject(new Error(m)); };
 
-    ws.on("open", () => ws.send(JSON.stringify({ llmId, threadId, message: "hi" })));
+    // The plain turn carries a turnId, which the server must echo on its frames.
+    ws.on("open", () => ws.send(JSON.stringify({ llmId, threadId, message: "hi", turnId: 7 })));
     ws.on("error", (e) => fail("ws error: " + e.message));
     const timer = setTimeout(() => fail("timeout"), 8000);
 
     ws.on("message", (raw) => {
       const f = JSON.parse(raw.toString());
+      if (phase === "plain" && (f.type === "token" || f.type === "result") && f.turnId !== 7)
+        return fail("turnId not echoed on " + f.type + " frame: " + JSON.stringify(f));
+      if (phase !== "plain" && "turnId" in f) return fail("unexpected turnId: " + JSON.stringify(f));
       if (f.type === "token") {
         if (phase === "plain") sawTokenPlain = true;
         else if (phase === "toolstart") sawTokenTool = true;

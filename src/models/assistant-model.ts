@@ -885,9 +885,12 @@ export const AssistantModel = types
           // and the submit flows discard whatever its suspended wsRunTurn later resolves
           // with — a late real result must not be rendered or have its tool call executed.
           const cancelledId = self.currentMessageId;
-          self.wsTransport?.cancel();
+          const sent = self.wsTransport?.cancel() ?? false;
           self.currentMessageId = null;
-          self.addDbgMsg("Cancel request sent over WebSocket", cancelledId);
+          self.addDbgMsg(
+            sent ? "Cancel request sent over WebSocket" : "Turn cancelled locally; no cancel frame sent",
+            cancelledId
+          );
         }
       } catch (err: any) {
         const errorMessage = err instanceof Error ? err.message : String(err);

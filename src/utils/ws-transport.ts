@@ -80,7 +80,13 @@ export function deriveSessionId(threadId: string): string {
 }
 
 type Pending =
-  | { kind: "turn"; onToken?: (text: string) => void; resolve: (o: any) => void; reject: (e: Error) => void }
+  | {
+      kind: "turn";
+      turnId: number;
+      onToken?: (text: string) => void;
+      resolve: (o: any) => void;
+      reject: (e: Error) => void;
+    }
   | { kind: "seed"; resolve: (o: any) => void; reject: (e: Error) => void };
 
 export class WsTransport {
@@ -91,6 +97,15 @@ export class WsTransport {
   private turnCount = 0;
   private chunkBuffer = "";
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  // True while runTurn is connecting or seeding, before its turn frame is sent.
+  private starting = false;
+  private cancelledWhileStarting = false;
+  // Sent with each turn; the backend echoes it on that turn's frames, so a frame from
+  // a turn that was cancelled locally is never taken for a later turn's.
+  private turnSeq = 0;
+  // Fallback for a backend that doesn't echo turnId: the number of locally cancelled
+  // turns whose terminal frame the server has yet to send on this socket.
+  private staleTurns = 0;
 
   constructor(opts: WsTransportOptions) {
     this.opts = opts;
@@ -151,6 +166,7 @@ export class WsTransport {
     return new Promise<boolean>((resolve, reject) => {
       const socket = new this.WS(url);
       this.socket = socket;
+      this.staleTurns = 0;
       // Settle the handshake exactly once: open resolves; error, pre-open close,
       // or the connect deadline reject (and the socket is discarded).
       let settled = false;
@@ -218,6 +234,17 @@ export class WsTransport {
       }
     }
     const p = this.pending;
+    if (frame.type === "token" || frame.type === "result" || frame.type === "error") {
+      if (typeof frame.turnId === "number") {
+        // The backend tags frames, so the count below isn't needed on this socket.
+        this.staleTurns = 0;
+        if (p?.kind !== "turn" || p.turnId !== frame.turnId) return;
+      } else if (this.staleTurns > 0) {
+        // Untagged frames are assumed to arrive in turn order.
+        if (frame.type !== "token") this.staleTurns--;
+        return;
+      }
+    }
     if (!p) return;
 
     if (frame.type === "error") {
@@ -268,25 +295,34 @@ export class WsTransport {
   async runTurn(input: WsTurnInput, handlers: { onToken?: (text: string) => void } = {}): Promise<any> {
     // Turns are serial by contract (the assistant model enforces this); reject rather
     // than silently overwrite `pending`, which would strand the first caller's promise.
-    if (this.pending) {
+    if (this.pending || this.starting) {
       throw new Error("A turn is already in flight on this transport");
     }
-    const fresh = await this.ensureOpen(input.threadId);
+    this.starting = true;
+    this.cancelledWhileStarting = false;
+    try {
+      const fresh = await this.ensureOpen(input.threadId);
 
-    // Idle re-seed: a fresh socket after prior turns means the microVM was recycled;
-    // replay the transcript so server-side context is rebuilt before this turn.
-    if (fresh && this.turnCount > 0 && this.opts.onReconnect) {
-      const seed = this.opts.onReconnect();
-      if (seed && seed.length) {
-        await this.sendSeed(input.threadId, input.llmId, seed);
+      // Idle re-seed: a fresh socket after prior turns means the microVM was recycled;
+      // replay the transcript so server-side context is rebuilt before this turn.
+      if (fresh && this.turnCount > 0 && this.opts.onReconnect) {
+        const seed = this.opts.onReconnect();
+        if (seed && seed.length) {
+          await this.sendSeed(input.threadId, input.llmId, seed);
+        }
       }
+    } finally {
+      this.starting = false;
     }
+    // Cancelled before the turn was sent: the server never sees it.
+    if (this.cancelledWhileStarting) return { status: "cancelled" };
 
     this.turnCount++;
+    const turnId = ++this.turnSeq;
     return new Promise((resolve, reject) => {
-      this.pending = { kind: "turn", onToken: handlers.onToken, resolve, reject };
+      this.pending = { kind: "turn", turnId, onToken: handlers.onToken, resolve, reject };
       try {
-        this.sendFrame(input);
+        this.sendFrame({ ...input, turnId });
         this.armIdle();
       } catch (e) {
         this.pending = null;
@@ -295,14 +331,35 @@ export class WsTransport {
     });
   }
 
-  cancel(): void {
+  /**
+   * Cancel the in-flight turn. Its runTurn promise resolves with { status:"cancelled" }
+   * right away, without waiting for the server. Returns true if a cancel frame was sent.
+   * False means no frame went out: the turn was still connecting, or no turn was in
+   * flight on the socket (for example between a tool call and its result).
+   */
+  cancel(): boolean {
+    if (this.starting) {
+      this.cancelledWhileStarting = true;
+      return false;
+    }
+    const p = this.pending;
+    if (!p || p.kind !== "turn") return false;
+
+    let sent = false;
     if (this.socket && this.socket.readyState === this.WS.OPEN) {
       try {
         this.socket.send(JSON.stringify({ type: "cancel" }));
+        sent = true;
       } catch {
         /* ignore */
       }
     }
+    // The server still ends the cancelled turn with one result or error frame.
+    if (sent) this.staleTurns++;
+    this.clearIdle();
+    this.pending = null;
+    p.resolve({ status: "cancelled" });
+    return sent;
   }
 
   close(): void {
