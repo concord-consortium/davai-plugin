@@ -18,7 +18,7 @@ const HOST = "0.0.0.0";
 // AgentCore's own payload cap is 100 MB; DAVAI turn inputs (message + dataContexts +
 // graphs) are far smaller, and the runtime is invocable anonymously — keep the cap tight.
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-const AUTH_SECRET = process.env.DAVAI_API_SECRET; // optional shared bearer (parity with old server)
+const AUTH_SECRET = process.env.DAVAI_API_SECRET; // optional shared bearer
 
 // CORS: the browser client is a cross-origin caller (served from a different origin
 // than the backend). The old API Gateway used `*`; mirror that here.
