@@ -16,10 +16,6 @@ jobs:
           CYPRESS_INSTALL_BINARY: 0
       - name: Build
         run: npm run build
-        env:
-          REACT_APP_OPENAI_BASE_URL: ${{ secrets.REACT_APP_OPENAI_BASE_URL }}
-          LANGCHAIN_SERVER_URL: ${{ startsWith(github.ref, 'refs/tags/') && secrets.LANGCHAIN_SERVER_URL || secrets.STAGING_LANGCHAIN_SERVER_URL }}
-          AUTH_TOKEN: ${{ startsWith(github.ref, 'refs/tags/') && secrets.AUTH_TOKEN || secrets.STAGING_AUTH_TOKEN }}
       - name: Generate docs
         run: npm run gen:config-docs
       - name: Verify docs up to date
@@ -100,9 +96,6 @@ jobs:
           # Also turn on the code coverage tasks in cypress itself, these are disabled
           # by default.
           CYPRESS_coverage: true
-          # Environment variables needed when running `npm start`
-          LANGCHAIN_SERVER_URL: ${{ startsWith(github.ref, 'refs/tags/') && secrets.LANGCHAIN_SERVER_URL || secrets.STAGING_LANGCHAIN_SERVER_URL }}
-          AUTH_TOKEN: ${{ startsWith(github.ref, 'refs/tags/') && secrets.AUTH_TOKEN || secrets.STAGING_AUTH_TOKEN }}
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
         with:
@@ -133,10 +126,6 @@ jobs:
           aws-region: us-east-1
       - uses: concord-consortium/s3-deploy-action@4909d521b8957b6f8015fc08a3609c95974bc1ca # v1
         id: s3-deploy
-        env:
-          REACT_APP_OPENAI_BASE_URL: ${{ secrets.REACT_APP_OPENAI_BASE_URL }}
-          LANGCHAIN_SERVER_URL: ${{ startsWith(github.ref, 'refs/tags/') && secrets.LANGCHAIN_SERVER_URL || secrets.STAGING_LANGCHAIN_SERVER_URL }}
-          AUTH_TOKEN: ${{ startsWith(github.ref, 'refs/tags/') && secrets.AUTH_TOKEN || secrets.STAGING_AUTH_TOKEN }}
         with:
           bucket: models-resources
           prefix: davai-plugin

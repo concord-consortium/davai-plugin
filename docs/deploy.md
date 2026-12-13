@@ -8,8 +8,6 @@ Releases — promoting a built version's `index-top.html` to top-level `index.ht
 
 The client talks to the LLM backend in [`/backend`](../backend), which runs on AWS Bedrock AgentCore. Which stack and endpoint a build uses is fixed **at build time** from its deploy path (`src/utils/agentcore-config.ts`): **version tags** (production releases) use the production stack's `production` endpoint, **`main`** uses the production stack's `DEFAULT` endpoint, and **every other branch** uses the staging stack. See [Environments and the LLM backend](../README.md#environments-and-the-llm-backend) for the developer-facing view.
 
-The CI build also passes `LANGCHAIN_SERVER_URL` / `AUTH_TOKEN` secrets. They configure the client's older polling transport, which the default build doesn't use, so a build works whether or not the secrets have values.
-
 ## Backend deployment
 
 The backend is **not deployed by CI**; only the frontend is. It is deployed **manually** from a developer's machine to one of two CloudFormation stacks:

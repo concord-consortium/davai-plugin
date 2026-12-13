@@ -64,7 +64,7 @@ Each chat thread holds one **WebSocket** to the backend. Driven from `assistant-
 4. Cancel is a frame on the socket; the client also marks the turn dead so a late result is discarded.
 5. Conversation state lives in the microVM's memory. After a microVM idles out, the client replays its transcript on reconnect.
 
-`assistant-model.ts` also still contains an older HTTP polling path (`postMessage()` in `src/utils/llm-utils.ts`, on when `useWebSocket` is false). Its server has been removed, but **Jest runs this path** because `TRANSPORT` is unset in tests.
+Tests mock `WsTransport` (see `assistant-model.test.ts`), so no test opens a socket.
 
 The **LLM provider abstraction lives in the backend**, in `backend/src/agent/utils/llm-utils.ts`: `createModelInstance()` switches on `provider` to build a `ChatOpenAI` / `ChatGoogleGenerativeAI` / Anthropic model, and `getLangApp()` wraps it in a LangGraph app.
 
@@ -101,7 +101,6 @@ See [README.md](README.md#environments-and-the-llm-backend), [infra/README.md](i
 
 - **Mock mode** runs the whole client with no backend and no API keys: dev mode (`?mode=development`) → pick **Mock LLM**. It returns canned replies and never contacts the backend.
 - Which backend a build uses is **fixed at build time** from `DEPLOY_PATH` (`src/utils/agentcore-config.ts`): released versions (`version/…`) use the production stack's `production` endpoint, `main` uses the production stack's `DEFAULT` endpoint, and other branches and local builds use the staging stack. Setting `WS_SERVER_URL` in gitignored `.env` points a local build at a local backend container or `scripts/agentcore-bridge.mjs` instead.
-- The build still requires `LANGCHAIN_SERVER_URL` and `AUTH_TOKEN` (the polling path's settings); any value works.
 - **CI deploys only the frontend.** The backend is deployed **manually** with `infra/deploy.sh` and released with `infra/promote.sh`. Staging is in the QA account (AWS profile `agentcore`), production in the main account (default profile).
 
 ## Testing the plugin in CODAP

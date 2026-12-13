@@ -1,4 +1,4 @@
-// WebSocket transport for the AgentCore backend. Replaces the 0.5-1s poll loop.
+// WebSocket transport for the AgentCore backend.
 //
 // Framework-free and injectable (pass WebSocketImpl in tests) so it can be unit
 // tested without a browser or a live server. One persistent socket per transport
@@ -41,8 +41,8 @@ export interface WsTransportOptions {
   // Deadline for the WebSocket handshake (default 15s).
   connectTimeoutMs?: number;
   // No-progress budget for an in-flight turn/seed, reset by every server frame
-  // (default 60s — mirrors the poll path's idle budget). On expiry the pending
-  // operation rejects and the socket is reset so the next turn reconnects.
+  // (default 60s). On expiry the pending operation rejects and the socket is reset
+  // so the next turn reconnects.
   turnIdleTimeoutMs?: number;
 }
 
@@ -262,9 +262,8 @@ export class WsTransport {
 
   /**
    * Run one turn. Streams token text via onToken and resolves with the terminal
-   * output ({ response } or a { status:"requires_action", ... } payload) — the same
-   * shape the poll loop produced, so caller logic is unchanged. Tool round-trips are
-   * just a subsequent runTurn({ kind:"tool", ... }) on the same socket.
+   * output ({ response } or a { status:"requires_action", ... } payload). Tool round-trips
+   * are just a subsequent runTurn({ kind:"tool", ... }) on the same socket.
    */
   async runTurn(input: WsTurnInput, handlers: { onToken?: (text: string) => void } = {}): Promise<any> {
     // Turns are serial by contract (the assistant model enforces this); reject rather

@@ -1,14 +1,13 @@
 import { types, flow, Instance, getRoot, onSnapshot } from "mobx-state-tree";
 import { nanoid } from "nanoid";
 import { codapInterface } from "@concord-consortium/codap-plugin-api";
-import { DAVAI_SPEAKER, DEBUG_SPEAKER, STREAMING_STATUS, USER_SPEAKER, WEBGPU_UNAVAILABLE_MESSAGE } from "../constants";
+import { DAVAI_SPEAKER, DEBUG_SPEAKER, USER_SPEAKER, WEBGPU_UNAVAILABLE_MESSAGE } from "../constants";
 import { appendedText } from "../utils/stream-utils";
 import { formatJsonMessage, formatElapsedTime } from "../utils/utils";
 import { getDataContexts, getGraphAttrData, getGraphByID, getTrimmedGraphDetails, sendCODAPRequest } from "../utils/codap-api-utils";
 import { isGraphSonifiable } from "../utils/graph-sonification-utils";
 import { ChatTranscriptModel } from "./chat-transcript-model";
 import { IToolCallData, IToolRequestError, IMessageResponse, ToolOutput } from "../types";
-import { postMessage } from "../utils/llm-utils";
 import { WsTransport, SeedMessage } from "../utils/ws-transport";
 import { getAgentCoreConnectUrl } from "../utils/agentcore-auth";
 import { getAgentCoreConfig } from "../utils/agentcore-config";
@@ -61,9 +60,7 @@ const timingDebug = (transcriptStore: any, label: string, startMs: number | null
  * It includes properties and methods for configuring the assistant, handling chat interactions, and maintaining the assistant's
  * thread and transcript.
  *
- * @property {boolean} isCancelling - Flag indicating whether the assistant is currently cancelling a request.
  * @property {boolean} isLoadingResponse - Flag indicating whether the assistant is currently processing a response.
- * @property {boolean} isResetting - Flag indicating whether the assistant is currently resetting the chat.
  * @property {string} llmId - The unique ID string of the LLM being used, or `null` if not initialized.
  * @property {string[]} messageQueue - Queue of messages to be sent to the assistant. Used if user sends messages while assistant is processing a response.
  * @property {boolean} showLoadingIndicator - Flag indicating whether to show a loading indicator to the user; this is decoupled from the assistant's internal loading state to allow for more control over UI elements.
@@ -72,9 +69,7 @@ const timingDebug = (transcriptStore: any, label: string, startMs: number | null
  */
 export const AssistantModel = types
   .model("AssistantModel", {
-    isCancelling: types.optional(types.boolean, false),
     isLoadingResponse: types.optional(types.boolean, false),
-    isResetting: types.optional(types.boolean, false),
     messageQueue: types.array(types.string),
     showLoadingIndicator: types.optional(types.boolean, false),
     threadId: types.maybe(types.string),
@@ -89,15 +84,10 @@ export const AssistantModel = types
     streamEnabled: true as boolean,
     responseStartTime: null as number | null,
     effort: "" as string,
-    // WebSocket transport. On when a direct endpoint is configured (WS_SERVER_URL:
-    // local container or dev bridge) or when the build targets the deployed AgentCore
-    // stack (TRANSPORT=agentcore — webpack's default; unset under Jest, so tests keep
-    // exercising the poll path). TRANSPORT=poll restores the legacy SAM path.
-    useWebSocket: (!!process.env.WS_SERVER_URL || process.env.TRANSPORT === "agentcore") as boolean,
     wsTransport: null as WsTransport | null,
     wsTransportThreadId: null as string | null,
     // Monotonic counter guarding in-flight LOCAL turns. A local turn captures this at start;
-    // cancel, a model switch (setLlmId), and createThread all bump it. When the suspended
+    // cancel and a model switch (setLlmId) both bump it. When the suspended
     // `yield runLocalTurn(...)` resumes, a mismatch means the turn was cancelled/superseded, so
     // its reply, error message, and flag/queue writes are all skipped (no zombie turn).
     turnEpoch: 0 as number,
@@ -282,6 +272,12 @@ export const AssistantModel = types
   .actions((self) => {
     const initializeAssistant = flow (function* (llmId: string) {
       try {
+        // A turn still running belongs to the thread being replaced: abandon it, so its
+        // reply or tool result is not delivered to the new thread.
+        if (self.currentMessageId) {
+          self.wsTransport?.cancel();
+          self.currentMessageId = null;
+        }
         self.setLlmId(llmId);
         self.setThreadId(nanoid());
         yield updateDataContexts();
@@ -387,10 +383,6 @@ export const AssistantModel = types
       }
     });
 
-    const setUseWebSocket = (enabled: boolean) => {
-      self.useWebSocket = enabled;
-    };
-
     // Lazily create (and re-pin on threadId change) the session-pinned WebSocket
     // transport.
     const ensureTransport = (): WsTransport => {
@@ -416,9 +408,8 @@ export const AssistantModel = types
       return self.wsTransport;
     };
 
-    // Run one turn over the WebSocket, mapping streamed tokens to the same
-    // ingestStreamChunk the poll path uses. Returns the terminal output (identical
-    // shape to the poll path's `data`).
+    // Run one turn over the WebSocket, feeding streamed tokens to ingestStreamChunk.
+    // Returns the turn's terminal output.
     const wsRunTurn = flow(function* (input: any) {
       const transport = ensureTransport();
       const output = yield transport.runTurn(input, {
@@ -443,86 +434,19 @@ export const AssistantModel = types
           }
         };
 
-        // WebSocket: return the tool result over the same socket — no second job, no poll.
-        if (self.useWebSocket) {
-          const wsOut = yield wsRunTurn({ ...reqBody, kind: "tool" });
-          // Second disjunct: handleCancel latched the turn dead while this tool round
-          // was in flight (see handleCancel's WS branch) — discard the late result.
-          if (wsOut?.status === "cancelled" || self.currentMessageId === null) {
-            self.finishStream();
-            self.addDbgMsg("Tool call job was cancelled", toolCallId);
-            return;
-          }
-          // Record here (not in the caller) so the tokens are attributed to the
-          // llmId THIS tool round was sent with, even across a mid-turn model switch.
-          self.recordUsage(wsOut?.usage, reqBody.llmId);
-          return wsOut;
-        }
-
-        // Send tool output to the server
-        const submissionResponse = yield postMessage(reqBody, "tool");
-        if (!submissionResponse.ok) {
-          throw new Error(`Failed to submit tool output: ${submissionResponse.statusText}`);
-        }
-
-        const { messageId } = yield submissionResponse.json();
-
-        // Poll for the tool response. A tool result triggers the next model turn,
-        // which produces user-facing text (e.g. a graph description) and ALSO streams,
-        // so this loop must handle STREAMING_STATUS the same way the message loop does
-        // (no-progress budget so a long streamed description isn't cut off).
-        let data: IMessageResponse | null = null;
-        const idleBudgetMs = 60_000;
-        let lastProgressAt = performance.now();
-        let lastLen = 0;
-
-        while (performance.now() - lastProgressAt < idleBudgetMs) {
-          if (self.isCancelling) break;
-
-          const statusResponse = yield postMessage({}, `status?messageId=${messageId}`, "GET");
-          if (!statusResponse.ok) {
-            throw new Error(`Failed to fetch tool response status: ${statusResponse.statusText}`);
-          }
-
-          const { status, output } = yield statusResponse.json();
-
-          if (status === "completed") {
-            data = output;
-            break;
-          } else if (status === "cancelled") {
-            self.finishStream();
-            self.addDbgMsg("Tool call job was cancelled on the server", messageId);
-            return;
-          } else if (status === "error") {
-            self.finishStream();
-            self.addDbgMsg("Server error processing tool output", output?.error || "Unknown error");
-            self.addDavaiMsg("Sorry, I ran into an error processing that request.");
-            return;
-          } else if (status === STREAMING_STATUS && typeof output?.response === "string") {
-            // Count server streaming as progress regardless of the client's display
-            // preference (same as the message loop), so a long tool-phase response isn't
-            // dropped by the idle budget. Only the on-screen/spoken ingestion is gated.
-            if (output.response.length > lastLen) {
-              lastLen = output.response.length;
-              lastProgressAt = performance.now();
-            }
-            if (self.streamEnabled) self.ingestStreamChunk(output.response);
-            yield new Promise((res) => setTimeout(res, 500));
-            continue;
-          }
-
-          yield new Promise((res) => setTimeout(res, 1000));
-        }
-
-        if (!data) {
+        // The tool result goes back over the same socket as the turn it belongs to.
+        const wsOut = yield wsRunTurn({ ...reqBody, kind: "tool" });
+        // Second disjunct: handleCancel latched the turn dead while this tool round
+        // was in flight — discard the late result.
+        if (wsOut?.status === "cancelled" || self.currentMessageId === null) {
           self.finishStream();
-          self.addDbgMsg("Polling expired before tool response received", messageId);
+          self.addDbgMsg("Tool call job was cancelled", toolCallId);
           return;
         }
-
-        // Same attribution rule as the WS branch above.
-        self.recordUsage(data?.usage, reqBody.llmId);
-        return data;
+        // Record here (not in the caller) so the tokens are attributed to the
+        // llmId THIS tool round was sent with, even across a mid-turn model switch.
+        self.recordUsage(wsOut?.usage, reqBody.llmId);
+        return wsOut;
       } catch (err) {
         console.error("Failed to send tool output:", err);
         self.addDbgMsg("Failed to send tool output", formatJsonMessage(err));
@@ -535,143 +459,78 @@ export const AssistantModel = types
       // finishes, and bail out *before* the request lifecycle below. Its finally block
       // clears the in-flight flags (isLoadingResponse/currentMessageId), so running it for
       // a mere queue would prematurely tear down the live request; and starting a second
-      // job here would overwrite currentMessageId and corrupt polling/cancellation.
+      // turn here would overwrite currentMessageId and corrupt cancellation.
       if (self.isLoadingResponse) {
         self.addDbgMsg("Processing", `User message added to queue: ${messageText}`);
         self.messageQueue.push(messageText);
         return;
       }
+      // Identifies this turn, so a cancel (or a late result) can be matched to it.
+      const messageId = nanoid();
       try {
         self.setShowLoadingIndicator(true);
-        if (self.isCancelling || self.isResetting) {
-          const description = self.isCancelling ? "Cancelling" : "Resetting";
-          self.addDbgMsg(description, `User message added to queue: ${messageText}`);
-          self.messageQueue.push(messageText);
-        } else {
-          self.responseStartTime = performance.now();
-          self.isLoadingResponse = true;
+        self.responseStartTime = performance.now();
+        self.isLoadingResponse = true;
+        self.currentMessageId = messageId;
 
-          // Generate a unique message ID for this request. This lets us cancel the message if needed.
-          const messageId = nanoid();
-          self.currentMessageId = messageId;
+        const reqBody = {
+          llmId: self.llmId,
+          threadId: self.threadId,
+          effort: self.effort,
+          dataContexts: self.dataContexts,
+          graphs: self.graphs,
+          message: messageText,
+          isSystemMessage: false,
+          messageId
+        };
 
-          const reqBody = {
-            llmId: self.llmId,
-            threadId: self.threadId,
-            effort: self.effort,
-            dataContexts: self.dataContexts,
-            graphs: self.graphs,
-            message: messageText,
-            isSystemMessage: false,
-            messageId
-          };
+        const wsOut = yield wsRunTurn({ ...reqBody, kind: "message" });
+        // Discard cancelled turns whether the server converted them (status:
+        // "cancelled") or the cancel lost the race and a real result arrived after
+        // handleCancel latched the turn dead (currentMessageId no longer ours).
+        if (wsOut?.status === "cancelled" || self.currentMessageId !== messageId) {
+          self.finishStream();
+          self.addDbgMsg("Discarding result of cancelled turn", messageId);
+          return;
+        }
+        let data: IMessageResponse | null = wsOut;
 
-          let data: IMessageResponse | null = null;
+        self.recordUsage(data?.usage, reqBody.llmId);
+        self.addDbgMsg("Response from server", formatJsonMessage(data));
 
-          if (self.useWebSocket) {
-            const wsOut = yield wsRunTurn({ ...reqBody, kind: "message" });
-            // Discard cancelled turns whether the server converted them (status:
-            // "cancelled") or the cancel lost the race and a real result arrived after
-            // handleCancel latched the turn dead (currentMessageId no longer ours).
-            if (wsOut?.status === "cancelled" || self.currentMessageId !== messageId) {
-              self.finishStream();
-              self.addDbgMsg("Discarding result of cancelled turn", messageId);
-              return;
-            }
-            data = wsOut;
-          } else {
-            const submissionResponse = yield postMessage(reqBody, "message");
-            if (!submissionResponse.ok) {
-              throw new Error(`Failed to submit message: ${submissionResponse.statusText}`);
-            }
-            const { messageId: _messageId } = yield submissionResponse.json();
-            self.currentMessageId = _messageId;
-
-            // 2. Poll server until response is ready. No-progress budget (reset whenever
-            // streamed bytes arrive) instead of a fixed attempt count, so long streams
-            // aren't dropped mid-flight.
-            const idleBudgetMs = 60_000;
-            let lastProgressAt = performance.now();
-            let lastLen = 0;
-
-            while (performance.now() - lastProgressAt < idleBudgetMs) {
-              if (self.isCancelling) break;
-
-              const statusResponse = yield postMessage({}, `status?messageId=${_messageId}`, "GET");
-              if (!statusResponse.ok) {
-                throw new Error(`Failed to fetch status: ${statusResponse.statusText}`);
-              }
-              const { status, output } = yield statusResponse.json();
-
-              if (status === "completed") {
-                data = output;
-                break;
-              } else if (status === "cancelled") {
-                self.finishStream();
-                self.addDbgMsg("Job was cancelled on the server", messageId);
-                return;
-              } else if (status === "error") {
-                self.finishStream();
-                self.addDbgMsg("Server error processing message", output?.error || "Unknown error");
-                self.addDavaiMsg("Sorry, I ran into an error processing that request.");
-                return;
-              } else if (status === STREAMING_STATUS && typeof output?.response === "string") {
-                // Count server streaming as progress regardless of the client's display
-                // preference, so a long response can't hit the idle budget while the server
-                // is steadily generating. Only the on-screen/spoken ingestion is gated on
-                // streamEnabled.
-                if (output.response.length > lastLen) {
-                  lastLen = output.response.length;
-                  lastProgressAt = performance.now(); // progress → extend the budget
-                }
-                if (self.streamEnabled) self.ingestStreamChunk(output.response);
-                yield new Promise((res) => setTimeout(res, 500)); // faster cadence while streaming
-                continue;
-              }
-
-              yield new Promise((res) => setTimeout(res, 1000));
-            }
-
-            if (!data) {
-              self.finishStream();
-              self.addDbgMsg("Polling expired before response received", messageId);
-              return;
-            }
+        // Tool calls: any user-facing text the model emitted before this tool call is
+        // kept and counted as a completed response, not discarded. The server attaches
+        // that text as `response` on the tool-call payload, so finalize it here — this
+        // captures it even when streaming display is off (finalizeStream finalizes an
+        // in-progress streamed message in place, or adds + announces it when nothing
+        // was streamed). With no pre-tool text, just close out any partial stream.
+        while (data?.status === "requires_action" && data?.tool_call_id) {
+          // Cancel landed during a tool round: stop before executing the CODAP action.
+          if (self.currentMessageId !== messageId) {
+            self.finishStream();
+            self.addDbgMsg("Discarding tool call of cancelled turn", messageId);
+            return;
           }
-
-          self.recordUsage(data?.usage, reqBody.llmId);
-          self.addDbgMsg("Response from server", formatJsonMessage(data));
-
-          // Tool calls: any user-facing text the model emitted before this tool call is
-          // kept and counted as a completed response, not discarded. The server attaches
-          // that text as `response` on the tool-call payload, so finalize it here — this
-          // captures it even when streaming display is off or we never polled a transient
-          // streaming update (finalizeStream finalizes an in-progress streamed message in
-          // place, or adds + announces it when nothing was streamed). With no pre-tool
-          // text, just close out any partial stream.
-          while (data?.status === "requires_action" && data?.tool_call_id) {
-            // Cancel landed during a tool round: stop before executing the CODAP action.
-            if (self.useWebSocket && self.currentMessageId !== messageId) {
-              self.finishStream();
-              self.addDbgMsg("Discarding tool call of cancelled turn", messageId);
-              return;
-            }
-            if (typeof data.response === "string" && data.response.trim()) {
-              self.finalizeStream(data.response);
-            } else {
-              self.finishStream(true);
-            }
-            self.setShowLoadingIndicator(true); // re-show "Processing" for this tool phase
-            const toolOutput = yield processToolCall(data as IToolCallData);
-            self.addDbgMsg("Tool output generated", formatJsonMessage(toolOutput));
-            const toolResponseResult: any = yield sendToolOutputToLlm(data.tool_call_id, toolOutput);
-            self.addDbgMsg("Response to tool output from server", formatJsonMessage(toolResponseResult));
-            data = toolResponseResult;
-          }
-
-          if (data?.response) {
+          if (typeof data.response === "string" && data.response.trim()) {
             self.finalizeStream(data.response);
+          } else {
+            self.finishStream(true);
           }
+          self.setShowLoadingIndicator(true); // re-show "Processing" for this tool phase
+          const toolOutput = yield processToolCall(data as IToolCallData);
+          // Cancel landed while the CODAP action ran: don't start another model round.
+          if (self.currentMessageId !== messageId) {
+            self.addDbgMsg("Discarding tool output of cancelled turn", messageId);
+            return;
+          }
+          self.addDbgMsg("Tool output generated", formatJsonMessage(toolOutput));
+          const toolResponseResult: any = yield sendToolOutputToLlm(data.tool_call_id, toolOutput);
+          self.addDbgMsg("Response to tool output from server", formatJsonMessage(toolResponseResult));
+          data = toolResponseResult;
+        }
+
+        if (data?.response) {
+          self.finalizeStream(data.response);
         }
       } catch (err) {
         // Finalize any in-progress streamed message (keeping its shown text) so an
@@ -680,6 +539,10 @@ export const AssistantModel = types
         self.finishStream();
         console.error("Failed to handle message submit:", err);
         self.addDbgMsg("Failed to handle message submit", formatJsonMessage(err));
+        // A cancelled turn already told the user; anything else failed without a reply.
+        if (self.currentMessageId === messageId) {
+          self.addDavaiAnnouncement("Sorry, I ran into an error processing that request.");
+        }
       } finally {
         self.isLoadingResponse = false;
         self.setShowLoadingIndicator(false);
@@ -703,7 +566,7 @@ export const AssistantModel = types
         self.messageQueue.push(messageText);
         return;
       }
-      // Capture the turn epoch. Cancel / model switch / createThread bump self.turnEpoch; if it
+      // Capture the turn epoch. Cancel / model switch bump self.turnEpoch; if it
       // changes while this flow is suspended at a `yield`, the turn has been superseded and must
       // become a no-op on resume (no reply, no error, no flag/queue writes). `self.turnEpoch` is
       // always re-read live here because MST flows resume against the current model state.
@@ -991,7 +854,7 @@ export const AssistantModel = types
       }
     });
 
-    const handleCancel = flow(function* () {
+    const handleCancel = () => {
       try {
         if (self.isLocalLlm) {
           localLlmService.interrupt();
@@ -1011,88 +874,39 @@ export const AssistantModel = types
           return;
         }
         if (self.currentMessageId && self.threadId) {
-          self.isCancelling = true;
           self.setShowLoadingIndicator(false);
 
           self.addDavaiMsg("I've cancelled processing your message.");
 
-          // WebSocket: the AgentCore backend has no HTTP cancel endpoint — cancellation is
-          // a frame on the live socket, which aborts the in-flight turn server-side. The
-          // abort races the result frame though (it is only checked between stream chunks,
-          // and both frames cross the AgentCore hop), so ALSO latch the cancel client-side:
-          // nulling currentMessageId marks the in-flight turn dead, and the submit flows
-          // discard whatever its suspended wsRunTurn later resolves with — a late real
-          // result must not be rendered or have its tool call executed.
-          // (finally below still clears isCancelling.)
-          if (self.useWebSocket) {
-            const cancelledId = self.currentMessageId;
-            self.wsTransport?.cancel();
-            self.currentMessageId = null;
-            self.addDbgMsg("Cancel request sent over WebSocket", cancelledId);
-            return;
-          }
-
-          const reqBody = {
-            messageId: self.currentMessageId,
-            threadId: self.threadId
-          };
-
-          const cancelResponse = yield postMessage(reqBody, "cancel");
-
-          if (!cancelResponse.ok) {
-            throw new Error(`Failed to cancel run: ${cancelResponse.statusText}`);
-          }
-
-          const cancelRes = yield cancelResponse.json();
-          self.addDbgMsg(`Cancel request received`, formatJsonMessage(cancelRes));
+          // Cancellation is a frame on the live socket, which aborts the in-flight turn
+          // server-side. The abort races the result frame though (it is only checked
+          // between stream chunks, and both frames cross the AgentCore hop), so ALSO latch
+          // the cancel client-side: nulling currentMessageId marks the in-flight turn dead,
+          // and the submit flows discard whatever its suspended wsRunTurn later resolves
+          // with — a late real result must not be rendered or have its tool call executed.
+          const cancelledId = self.currentMessageId;
+          self.wsTransport?.cancel();
+          self.currentMessageId = null;
+          self.addDbgMsg("Cancel request sent over WebSocket", cancelledId);
         }
-       } catch (err: any) {
-          const errorMessage = err instanceof Error ? err.message : String(err);
-          if (!errorMessage.includes("Message not found or already completed")) {
-            console.error("Failed to cancel run:", errorMessage);
-            self.addDbgMsg("Failed to cancel run", formatJsonMessage(errorMessage));
-          }
-        } finally {
-          self.isCancelling = false;
-          self.setShowLoadingIndicator(false);
-        }
-    });
-
-    const createThread = flow(function* () {
-      try {
-        if (self.currentMessageId) {
-          self.isCancelling = true;
-          yield handleCancel();
-        }
-        // Invalidate any in-flight LOCAL turn too (which has no currentMessageId to gate the
-        // branch above): a reset thread must not receive a prior turn's late reply. Also drop
-        // any queued local message (mirrors handleCancel's local branch and setLlmId):
-        // handleMessageSubmitLocalLlm drains messageQueue itself in its own `finally` block so a
-        // queued local message is never routed through the shared afterCreate/onSnapshot reactor
-        // below (hardcoded to the server's handleMessageSubmit) — but createThread bypasses that
-        // `finally` entirely, so an uncleared queue would otherwise fall through to that reactor
-        // the moment isLoadingResponse flips to false and leak the message to the SERVER path.
-        self.bumpTurnEpoch();
-        self.isLoadingResponse = false;
-        self.isCancelling = false;
-        self.clearUserMessageQueue();
-        self.threadId = nanoid();
-      } catch (err) {
-        console.error("Error creating thread:", err);
+      } catch (err: any) {
+        const errorMessage = err instanceof Error ? err.message : String(err);
+        console.error("Failed to cancel run:", errorMessage);
+        self.addDbgMsg("Failed to cancel run", formatJsonMessage(errorMessage));
+      } finally {
+        self.setShowLoadingIndicator(false);
       }
-    });
+    };
 
     return {
-      createThread, initializeAssistant, handleMessageSubmit, handleMessageSubmitLocalLlm,
-      handleCancel, updateDataContexts, updateGraphs, processToolCall, runLocalEvalTurns,
-      setUseWebSocket
+      initializeAssistant, handleMessageSubmit, handleMessageSubmitLocalLlm,
+      handleCancel, updateDataContexts, updateGraphs, processToolCall, runLocalEvalTurns
     };
   })
   .actions((self) => ({
     afterCreate() {
       onSnapshot(self, async () => {
-        const doneProcessing = !self.isLoadingResponse && !self.isCancelling && !self.isResetting;
-        if (self.threadId && doneProcessing && self.messageQueue.length > 0) {
+        if (self.threadId && !self.isLoadingResponse && self.messageQueue.length > 0) {
           const allMsgs = self.messageQueue.join("\n");
           self.clearUserMessageQueue();
           await self.handleMessageSubmit(allMsgs);
