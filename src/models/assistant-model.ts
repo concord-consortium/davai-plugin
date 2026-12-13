@@ -272,6 +272,12 @@ export const AssistantModel = types
   .actions((self) => {
     const initializeAssistant = flow (function* (llmId: string) {
       try {
+        // A turn still running belongs to the thread being replaced: abandon it, so its
+        // reply or tool result is not delivered to the new thread.
+        if (self.currentMessageId) {
+          self.wsTransport?.cancel();
+          self.currentMessageId = null;
+        }
         self.setLlmId(llmId);
         self.setThreadId(nanoid());
         yield updateDataContexts();
@@ -512,6 +518,11 @@ export const AssistantModel = types
           }
           self.setShowLoadingIndicator(true); // re-show "Processing" for this tool phase
           const toolOutput = yield processToolCall(data as IToolCallData);
+          // Cancel landed while the CODAP action ran: don't start another model round.
+          if (self.currentMessageId !== messageId) {
+            self.addDbgMsg("Discarding tool output of cancelled turn", messageId);
+            return;
+          }
           self.addDbgMsg("Tool output generated", formatJsonMessage(toolOutput));
           const toolResponseResult: any = yield sendToolOutputToLlm(data.tool_call_id, toolOutput);
           self.addDbgMsg("Response to tool output from server", formatJsonMessage(toolResponseResult));

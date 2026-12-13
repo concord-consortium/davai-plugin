@@ -45,6 +45,7 @@ jest.mock("@concord-consortium/codap-plugin-api", () => ({
 jest.mock("../utils/codap-api-utils", () => ({
   ...jest.requireActual("../utils/codap-api-utils"),
   getTrimmedGraphDetails: jest.fn().mockResolvedValue([]),
+  getDataContexts: jest.fn().mockResolvedValue({}),
   // Backs the sonification store's OWN setGraphs (graph-sonification-model.ts), which the local
   // create_graph tool's refreshGraphs wiring must trigger — separate from getTrimmedGraphDetails
   // above, which only backs the assistant's own graph list (self.graphs, for name resolution).
@@ -421,6 +422,58 @@ describe("handleMessageSubmitLocalLlm", () => {
     await turn;
 
     expect((codapInterface.sendRequest as jest.Mock)).not.toHaveBeenCalled();
+  });
+
+  it("does not send the tool result when cancel lands while the CODAP action runs", async () => {
+    const store = createStore();
+    store.setLlmId(JSON.stringify({ id: "gpt-4o-mini", provider: "OpenAI" }));
+    const runTurn = mockTurns({
+      status: "requires_action",
+      tool_call_id: "call-1",
+      type: "create_request",
+      request: { action: "get", resource: "dataContextList" },
+    });
+    let finishCodap: (v: any) => void = () => undefined;
+    (codapInterface.sendRequest as jest.Mock).mockImplementationOnce(
+      () => new Promise((res) => { finishCodap = res; })
+    );
+
+    const turn = store.handleMessageSubmit("make a scatterplot");
+    await new Promise((res) => setTimeout(res, 0)); // let the turn reach the CODAP request
+    expect(codapInterface.sendRequest).toHaveBeenCalledTimes(1);
+    await store.handleCancel();
+    finishCodap({ success: true, values: {} });
+    await turn;
+
+    expect(runTurn.mock.calls.map(([input]) => input.kind)).toEqual(["message"]);
+    expect(store.isLoadingResponse).toBe(false);
+  });
+
+  it("abandons a running turn when a new thread starts", async () => {
+    const store = createStore();
+    store.setLlmId(JSON.stringify({ id: "gpt-4o-mini", provider: "OpenAI" }));
+    let release: (v: any) => void = () => undefined;
+    const runTurn = jest.fn(() => new Promise((res) => { release = res; }));
+    const cancel = jest.fn();
+    WsTransportMock.mockImplementationOnce(() => ({ runTurn, cancel, close: jest.fn() }));
+
+    const turn = store.handleMessageSubmit("make a scatterplot");
+    await Promise.resolve();
+    await store.initializeAssistant(store.llmId);
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    (codapInterface.sendRequest as jest.Mock).mockClear();
+    release({
+      status: "requires_action",
+      tool_call_id: "call-1",
+      type: "create_request",
+      request: { action: "get", resource: "dataContextList" },
+    });
+    await turn;
+
+    expect(codapInterface.sendRequest).not.toHaveBeenCalled();
+    expect(runTurn).toHaveBeenCalledTimes(1);
+    expect(WsTransportMock).toHaveBeenCalledTimes(1); // nothing was sent on the new thread
   });
 
   it("posts no reply after cancel when the in-flight turn later settles", async () => {
