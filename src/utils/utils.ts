@@ -6,6 +6,10 @@ export const timeStamp = (): string => {
 };
 
 export const formatJsonMessage = (json: any) => {
+  // An Error's name and message are not enumerable, so it would serialize as "{}".
+  if (json instanceof Error) {
+    return JSON.stringify({ name: json.name, message: json.message }, null, 2);
+  }
   return JSON.stringify(json, null, 2);
 };
 

@@ -1,4 +1,15 @@
-import { formatElapsedTime } from "./utils";
+import { formatElapsedTime, formatJsonMessage } from "./utils";
+
+describe("formatJsonMessage", () => {
+  it("formats plain values as indented JSON", () => {
+    expect(formatJsonMessage({ a: 1 })).toBe('{\n  "a": 1\n}');
+  });
+
+  it("includes an Error's name and message", () => {
+    expect(JSON.parse(formatJsonMessage(new TypeError("WebSocket connection failed"))))
+      .toEqual({ name: "TypeError", message: "WebSocket connection failed" });
+  });
+});
 
 describe("formatElapsedTime", () => {
   it("formats whole and fractional seconds to 2 decimals with a unit", () => {
