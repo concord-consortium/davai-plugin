@@ -106,31 +106,30 @@ describe("live region is append-only while a response streams", () => {
     const id = t.addStreamingMessage("DAVAI", { content: "" });
     const view = render(provider(t, jest.fn()));
     const region = screen.getByRole("log");
-    const removed: string[] = [];
-    const observer = new MutationObserver((records) => {
-      records.forEach((r) => r.removedNodes.forEach((n) => removed.push(n.textContent ?? "")));
-    });
+    // Records are read with takeRecords(), so the callback is never needed.
+    const observer = new MutationObserver(() => undefined);
     observer.observe(region, { childList: true });
+    const removedTexts = () => observer.takeRecords()
+      .flatMap((record) => Array.from(record.removedNodes))
+      .map((node) => node.textContent);
     for (let i = 1; i <= count; i++) {
       act(() => { t.appendToMessage(id, `Sentence ${i}. `); });
     }
-    return { t, id, region, removed, observer, ...view };
+    return { t, id, region, removedTexts, ...view };
   };
   const texts = (region: HTMLElement) => within(region).queryAllByText(/.+/).map((el) => el.textContent);
 
   it("keeps every sentence of a long response, removing none", () => {
-    const { region, removed, observer } = streamSentences(25);
-    observer.takeRecords();
+    const { region, removedTexts } = streamSentences(25);
     expect(texts(region)).toEqual(Array.from({ length: 25 }, (_, i) => `Sentence ${i + 1}.`));
-    expect(removed).toEqual([]);
+    expect(removedTexts()).toEqual([]);
   });
 
   it("removes nothing when the response finishes", () => {
-    const { t, id, region, removed, observer } = streamSentences(3);
+    const { t, id, region, removedTexts } = streamSentences(3);
     act(() => { t.finalizeStreamingMessage(id, "Sentence 1. Sentence 2. Sentence 3. The end"); });
-    observer.takeRecords();
     expect(texts(region)).toEqual(["Sentence 1.", "Sentence 2.", "Sentence 3.", "The end"]);
-    expect(removed).toEqual([]);
+    expect(removedTexts()).toEqual([]);
   });
 
   it("starts the next response with only its own sentences", () => {
