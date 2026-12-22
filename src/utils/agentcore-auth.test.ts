@@ -1,4 +1,6 @@
-import { buildPresignParts } from "./agentcore-auth";
+import { webcrypto } from "crypto";
+import { TextEncoder as NodeTextEncoder } from "util";
+import { buildPresignParts, getAgentCoreConnectUrl } from "./agentcore-auth";
 
 // The expected canonical request below is byte-for-byte what botocore's
 // SigV4QueryAuth produced for these exact inputs (captured from a live run against
@@ -58,5 +60,79 @@ describe("buildPresignParts with a qualifier", () => {
 
   it("leaves the qualifier out when none is given", () => {
     expect(buildPresignParts(opts).canonicalQuery).not.toContain("qualifier");
+  });
+});
+
+describe("getAgentCoreConnectUrl with a wrong local clock", () => {
+  const HOUR = 3600_000;
+  const AWS_TIME = Date.parse("2026-12-22T18:00:00Z");
+  const saved = { fetch: global.fetch, crypto: global.crypto, TextEncoder: global.TextEncoder };
+  const setGlobal = (name: string, value: unknown) =>
+    Object.defineProperty(global, name, { value, configurable: true, writable: true });
+
+  let awsTime: number;
+  let sendDate: boolean;
+  let stsCalls: number;
+  let poolCount = 0;
+  let config: any;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    awsTime = AWS_TIME;
+    sendDate = true;
+    stsCalls = 0;
+    // Credentials are cached per identity pool, so each test uses its own.
+    config = {
+      region: "us-east-1", identityPoolId: `pool-${poolCount++}`, unauthRoleArn: "role", runtimeArn: "arn",
+    };
+    setGlobal("crypto", webcrypto);
+    setGlobal("TextEncoder", NodeTextEncoder);
+    setGlobal("fetch", jest.fn(async (url: string) => {
+      if (!url.includes("//sts.")) return { ok: true, json: async () => ({ IdentityId: "id", Token: "token" }) };
+      stsCalls++;
+      const expiration = new Date(awsTime + HOUR).toISOString();
+      return {
+        ok: true,
+        headers: { get: () => (sendDate ? new Date(awsTime).toUTCString() : null) },
+        text: async () => "<AccessKeyId>AK</AccessKeyId><SecretAccessKey>SK</SecretAccessKey>" +
+          `<SessionToken>ST</SessionToken><Expiration>${expiration}</Expiration>`,
+      };
+    }));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    Object.entries(saved).forEach(([name, value]) => setGlobal(name, value));
+  });
+
+  const signedDate = async () =>
+    new URL(await getAgentCoreConnectUrl(config, "session")).searchParams.get("X-Amz-Date");
+
+  it.each([["ahead", 3 * HOUR], ["behind", -3 * HOUR], ["correct", 0]])(
+    "signs with AWS's time when the clock is %s", async (_label, error) => {
+      jest.setSystemTime(AWS_TIME + error);
+      expect(await signedDate()).toBe("20261222T180000Z");
+    });
+
+  it("reuses cached credentials, and keeps correcting, as time passes", async () => {
+    jest.setSystemTime(AWS_TIME + 3 * HOUR);
+    await signedDate();
+    jest.advanceTimersByTime(10 * 60_000);
+    expect(await signedDate()).toBe("20261222T181000Z");
+    expect(stsCalls).toBe(1);
+  });
+
+  it("measures the clock again after the user corrects it", async () => {
+    jest.setSystemTime(AWS_TIME + 3 * HOUR);
+    await signedDate();
+    jest.setSystemTime(AWS_TIME);
+    expect(await signedDate()).toBe("20261222T180000Z");
+    expect(stsCalls).toBe(2);
+  });
+
+  it("falls back to the local clock when AWS's time can't be read", async () => {
+    sendDate = false;
+    jest.setSystemTime(AWS_TIME);
+    expect(await signedDate()).toBe("20261222T180000Z");
   });
 });

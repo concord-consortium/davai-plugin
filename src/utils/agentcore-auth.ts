@@ -10,8 +10,21 @@ export interface AwsTempCredentials {
   accessKeyId: string;
   secretKey: string;
   sessionToken: string;
-  expiresAt: number; // epoch ms
+  expiresAt: number; // epoch ms, by AWS's clock
+  // AWS's clock minus this computer's. AWS rejects a signature dated more than a few
+  // minutes off, so a computer with the wrong time (or time zone) needs this to connect.
+  clockOffsetMs: number;
+  // Date.now() - performance.now() when clockOffsetMs was measured; see clockChanged.
+  clockBase: number;
 }
+
+const clockBase = () => Date.now() - performance.now();
+
+// True if this computer's clock was reset after the offset was measured. Waking from sleep
+// can also trigger this, since performance.now() may pause; that only costs a refetch.
+const clockChanged = (creds: AwsTempCredentials) => Math.abs(clockBase() - creds.clockBase) > 60_000;
+
+const awsNow = (creds: AwsTempCredentials) => Date.now() + creds.clockOffsetMs;
 
 // ---------------------------------------------------------------- credentials
 
@@ -49,6 +62,9 @@ async function fetchCredentials(config: AgentCoreConfig): Promise<AwsTempCredent
       DurationSeconds: "3600",
     }),
   });
+  const awsTime = Date.parse(res.headers.get("date") ?? "");
+  const clockOffsetMs = Number.isNaN(awsTime) ? 0 : awsTime - Date.now();
+  const measuredClockBase = clockBase();
   const xml = await res.text();
   if (!res.ok) throw new Error(`STS AssumeRoleWithWebIdentity failed: ${res.status} ${xml.slice(0, 200)}`);
   const val = (tag: string) => xml.match(new RegExp(`<${tag}>([^<]+)</${tag}>`))?.[1];
@@ -59,10 +75,18 @@ async function fetchCredentials(config: AgentCoreConfig): Promise<AwsTempCredent
   if (!accessKeyId || !secretKey || !sessionToken) {
     throw new Error("STS response missing credentials");
   }
-  return { accessKeyId, secretKey, sessionToken, expiresAt: expiration ? Date.parse(expiration) : Date.now() + 3600_000 };
+  return {
+    accessKeyId,
+    secretKey,
+    sessionToken,
+    expiresAt: expiration ? Date.parse(expiration) : Date.now() + clockOffsetMs + 3600_000,
+    clockOffsetMs,
+    clockBase: measuredClockBase,
+  };
 }
 
-// Cache per identity pool; refresh when within 5 minutes of expiry.
+// Cache per identity pool; refresh when within 5 minutes of expiry, or when this
+// computer's clock has changed.
 const credentialCache = new Map<string, Promise<AwsTempCredentials>>();
 
 export async function getAgentCoreCredentials(config: AgentCoreConfig): Promise<AwsTempCredentials> {
@@ -70,7 +94,7 @@ export async function getAgentCoreCredentials(config: AgentCoreConfig): Promise<
   const cached = credentialCache.get(key);
   if (cached) {
     const creds = await cached.catch(() => null);
-    if (creds && creds.expiresAt - Date.now() > 5 * 60_000) return creds;
+    if (creds && !clockChanged(creds) && creds.expiresAt - awsNow(creds) > 5 * 60_000) return creds;
   }
   const fresh = fetchCredentials(config);
   credentialCache.set(key, fresh);
@@ -149,7 +173,7 @@ export async function presignAgentCoreWsUrl(
   expires = 300
 ): Promise<string> {
   const host = `bedrock-agentcore.${config.region}.amazonaws.com`;
-  const amzDate = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+  const amzDate = new Date(awsNow(creds)).toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
   const parts = buildPresignParts({
     host,
     runtimeArn: config.runtimeArn,
