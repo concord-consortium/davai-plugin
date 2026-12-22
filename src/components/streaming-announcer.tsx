@@ -10,6 +10,10 @@ interface IProps { transcript: ChatTranscript; }
 // Observes the single streaming DAVAI message and drives streamed a11y output:
 // each newly-completed sentence/bullet is spoken (queued, never interrupting) and
 // appended as a separate node in a polite live region (screen readers queue these).
+//
+// The region is append-only for the life of a response. NVDA re-reads the WHOLE region
+// when an update removes a node as well as adding one, so nodes are only cleared when
+// the next response starts.
 export const StreamingAnnouncer = observer(({ transcript }: IProps) => {
   const speechService = useSpeechService();
   const [nodes, setNodes] = useState<{ key: string; text: string }[]>([]);
@@ -29,11 +33,13 @@ export const StreamingAnnouncer = observer(({ transcript }: IProps) => {
   const trackedContent = tracked?.messageContent.content ?? "";
   const trackedDone = tracked ? !tracked.isStreaming : false;
 
-  // New streaming message → clear the previous nodes and clear any Escape suppression
-  // from a prior response (so the new response is read).
+  // New streaming message → clear the previous response's nodes and clear any Escape
+  // suppression from it (so the new response is read). Not run when a response merely
+  // finishes: its nodes stay until the next one starts.
   useEffect(() => {
+    if (!streaming?.id) return;
     setNodes([]);
-    if (streaming?.id) speechService.resumeSpeech();
+    speechService.resumeSpeech();
   }, [streaming?.id, speechService]);
 
   // If the tracked streaming message was removed (discarded on a mixed text+tool
@@ -61,11 +67,8 @@ export const StreamingAnnouncer = observer(({ transcript }: IProps) => {
       const spoken = rawToEmit.map((c) => chunkToSpeech(c, tableStateRef.current)).filter((t) => t.trim());
       if (spoken.length > 0) {
         for (const text of spoken) speechService.enqueue(text);
-        const base = consumedRef.current;
-        setNodes((prev) => [
-          ...prev.slice(-9), // prune to keep the DOM small
-          ...spoken.map((text, i) => ({ key: `${idRef.current}-${base}-${i}`, text })),
-        ]);
+        const added = spoken.map((text, i) => ({ key: `${idRef.current}-${consumedRef.current}-${i}`, text }));
+        setNodes((prev) => [...prev, ...added]);
       }
     }
     if (trackedDone) idRef.current = undefined; // stop tracking once finalized + flushed
