@@ -132,6 +132,14 @@ describe("live region is append-only while a response streams", () => {
     expect(removedTexts()).toEqual([]);
   });
 
+  it("clears a finished response's sentences when the transcript is cleared", () => {
+    const { t, id, region } = streamSentences(3);
+    act(() => { t.finalizeStreamingMessage(id, "Sentence 1. Sentence 2. Sentence 3. "); });
+    expect(texts(region)).toHaveLength(3);
+    act(() => { t.clearTranscript(); });
+    expect(texts(region)).toEqual([]);
+  });
+
   it("starts the next response with only its own sentences", () => {
     const { t, id, region } = streamSentences(3);
     act(() => { t.finalizeStreamingMessage(id, "Sentence 1. Sentence 2. Sentence 3. "); });
