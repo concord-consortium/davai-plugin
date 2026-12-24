@@ -57,15 +57,16 @@ export const buildSystemMessage = (provider: string, dataContexts: any, graphs: 
   return new SystemMessage({ content: STABLE_SYSTEM_PREFIX + volatile });
 };
 
-// OpenAI reasoning models (the gpt-5 family and the o-series). These are routed through
+// OpenAI reasoning models (gpt-5 and later families, and the o-series). These are routed through
 // the Responses API and built without a temperature — they only accept the default, and
 // Responses can reject the parameter outright (see createModelInstance). Standard chat
 // models stay on Chat Completions with temperature 0.
-const isOpenAIReasoningModel = (id: string) => /^(gpt-5|o\d)/i.test(id);
+const isOpenAIReasoningModel = (id: string) => /^(gpt-[5-9]|o\d)/i.test(id);
 
-// Anthropic models that accept output_config.effort (Opus 4.5+, Sonnet 4.6+, Sonnet 5;
-// NOT Haiku 4.5, which has no effort parameter).
-const isAnthropicEffortModel = (id: string) => !/^claude-haiku/.test(id);
+// Anthropic models that accept output_config.effort (Opus 4.5+, Sonnet 4.6+, every
+// generation-5 model including Haiku 5.5; NOT Haiku 4.5 or earlier Haiku models, which
+// have no effort parameter).
+const isAnthropicEffortModel = (id: string) => !/^claude-haiku-[1-4](?:-|$)/.test(id);
 
 export const createModelInstance = async (llm: string, effort?: string) => {
   const llmObj = JSON.parse(llm);
@@ -74,7 +75,7 @@ export const createModelInstance = async (llm: string, effort?: string) => {
   if (provider === "OpenAI") {
     const apiKey = await getOpenAIKey();
     if (isOpenAIReasoningModel(id)) {
-      // Reasoning models (gpt-5 family, o-series) go through the Responses API
+      // Reasoning models (gpt-5 and later, o-series) go through the Responses API
       // (/v1/responses): Chat Completions rejects reasoning_effort when function tools are
       // bound (400), while Responses supports it and preserves the model's reasoning across
       // tool-call round trips. Temperature is omitted entirely — these models only accept

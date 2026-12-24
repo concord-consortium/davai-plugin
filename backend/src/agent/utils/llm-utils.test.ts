@@ -149,6 +149,27 @@ describe("createModelInstance", () => {
     expect(args.reasoning).toEqual({ effort: "max" });
   });
 
+  it.each(["gpt-6.2-sol", "gpt-6.1-terra"])("routes %s through the Responses API", async (id) => {
+    // GPT-6 tool calling requires the Responses API, and these models take no temperature.
+    await createModelInstance(JSON.stringify({ id, provider: "OpenAI" }), "high");
+
+    const args = (ChatOpenAI as unknown as jest.Mock).mock.calls[0][0];
+    expect(args.useResponsesApi).toBe(true);
+    expect(args.temperature).toBeUndefined();
+    expect(args.reasoning).toEqual({ effort: "high" });
+  });
+
+  it.each(["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"])(
+    "builds %s without temperature and with effort", async (id) => {
+      // These reject non-default sampling parameters and all accept output_config.effort.
+      await createModelInstance(JSON.stringify({ id, provider: "Anthropic" }), "medium");
+
+      const args = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
+      expect(args.model).toBe(id);
+      expect(args.temperature).toBeUndefined();
+      expect(args.outputConfig).toEqual({ effort: "medium" });
+    });
+
   it("builds gemini-3.7-flash on the standard Google branch with temperature 0", async () => {
     await createModelInstance(JSON.stringify({ id: "gemini-3.7-flash", provider: "Google" }));
 
@@ -163,7 +184,7 @@ describe("createModelInstance", () => {
     expect(args.outputConfig).toEqual({ effort: "low" });
   });
 
-  it("does not set Anthropic effort for haiku (no support)", async () => {
+  it("does not set Anthropic effort for Haiku 4.5 (no support)", async () => {
     await createModelInstance(JSON.stringify({ id: "claude-haiku-4-5", provider: "Anthropic" }), "low");
     const args = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
     expect(args.outputConfig).toBeUndefined();
