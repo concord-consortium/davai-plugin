@@ -161,3 +161,28 @@ describe("buildToolRepairMessages", () => {
     expect(buildToolRepairMessages(messages)).toEqual([]);
   });
 });
+
+describe("get_dataset_summary tool", () => {
+  it("returns the data context name for the plugin", async () => {
+    const res = await toolCallResponse({ id: "t1", name: "get_dataset_summary", args: { dataContext: "Mammals" } });
+    expect(res).toEqual({
+      request: { dataContext: "Mammals" },
+      status: "requires_action",
+      tool_call_id: "t1",
+      type: "get_dataset_summary",
+    });
+  });
+
+  it.each([[{}], ["Mammals"], [{ dataContext: 7 }], [{ dataContext: "   " }]])(
+    "answers with an error result for bad arguments %j", async (args) => {
+      const res = await toolCallResponse({ id: "t2", name: "get_dataset_summary", args });
+      expect(res.status).toBe("requires_action");
+      expect(res.tool_call_id).toBe("t2");
+      expect(res.type).toBe("get_dataset_summary");
+      expect((res.request as any).status).toBe("error");
+    });
+
+  it("is offered alongside the other two tools", () => {
+    expect(tools.map((t) => t.name)).toEqual(["create_request", "sonify_graph", "get_dataset_summary"]);
+  });
+});
