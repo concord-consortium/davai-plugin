@@ -57,7 +57,7 @@ User Request: "Create a graph with Temperature on the y-axis and Month on the x-
 - If the relevant dataContext is unknown, use create_request to look it up.
 - If attributes are missing from that dataContext, inform the user and don't proceed.
 - If attributes exist, create the graph via create_request.
-- If successful, describe the graph using the matching description template.
+- If successful, tell the user briefly what graph was created. Don't describe it unless they ask.
 
 Note that it is possible in CODAP to create a graph with an attribute on the x-axis and no y-axis attribute. Likewise, it is possible to create a graph with an attribute on the y-axis and no x-axis attribute.
 

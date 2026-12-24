@@ -59,6 +59,13 @@ describe("description templates", () => {
       "even if you described it earlier in the conversation.");
   });
 
+  it("uses a template only when the student asks for a description", () => {
+    expect(sharedDescriptionRules).toContain("When the student asks you to describe a graph, use the template");
+    expect(sharedDescriptionRules).not.toContain("asks you to make a graph, or to describe a graph");
+    expect(sharedDescriptionRules).toContain(
+      "When you make a graph without being asked to describe it, say in one sentence what you made");
+  });
+
   it("chooses the template from the graph data's graphType", () => {
     // A histogram or a graph with a legend has the same axes as a dot plot but no template.
     for (const type of ["dotPlot", "splitDotPlot", "categorical", "scatterPlot"]) {

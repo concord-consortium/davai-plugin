@@ -89,9 +89,11 @@ describe("buildSystemMessage (Anthropic prompt caching)", () => {
     expect(cached.indexOf("### CODAP API documentation:")).toBeGreaterThan(guidanceAt + descriptionGuidance.length - 1);
   });
 
-  it("points the graph examples at the description templates", () => {
+  it("describes a graph only when asked, and then from the templates", () => {
     const cached = (buildSystemMessage("Anthropic", dataContexts, graphs).content as any[])[0].text as string;
-    expect(cached).toContain("- If successful, describe the graph using the matching description template.");
+    expect(cached).toContain(
+      "- If successful, tell the user briefly what graph was created. Don't describe it unless they ask.");
+    expect(cached).not.toContain("- If successful, describe the graph");
     expect(cached).toContain("Take every number from the graph data sent with the image, not from the image.");
     expect(cached).not.toContain("prepare a response that describes what the graph looks like");
   });
