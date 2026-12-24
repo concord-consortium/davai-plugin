@@ -7,10 +7,7 @@
 // input_token_details.cache_read / cache_creation portions; uncached input
 // (input_tokens minus both) bills at inputPerM. Anthropic convention: read =
 // 0.1x input (0.05x on Opus/Sonnet 5.6), write = 1.25x input. OpenAI also bills
-// cache writes at 1.25x input, but LangChain's OpenAI converter surfaces only
-// cache_read (never cache_creation), so written tokens land in the uncached bucket
-// and the 0.25x write surcharge is invisible to this estimate; Gemini reports
-// cache_creation 0.
+// cache writes at 1.25x input; Gemini reports cache_creation 0.
 // Not modeled: long-context tiers (OpenAI bills the WHOLE request at 2x input /
 // 1.5x output above 272K input tokens; claude-haiku-5-5 bills 5x above 100K;
 // gemini-3.1-pro has >200K tiers). DAVAI turns are far below those thresholds today.
@@ -28,8 +25,7 @@ export const PRICES_AS_OF = "2026-12-24";
 interface IModelRates { inputPerM: number; outputPerM: number; cacheReadPerM: number; cacheWritePerM: number }
 
 const RATES: Record<string, IModelRates> = {
-  // OpenAI. Cache writes use the 30-minute rate (1.25x input); see the header note on
-  // why written tokens are invisible to this estimate.
+  // OpenAI. Cache writes use the 30-minute rate (1.25x input).
   "gpt-6.2-sol":   { inputPerM: 2,    outputPerM: 10,   cacheReadPerM: 0.10,  cacheWritePerM: 2.50 },
   "gpt-6.1-terra": { inputPerM: 1,    outputPerM: 5,    cacheReadPerM: 0.05,  cacheWritePerM: 1.25 },
   "gpt-5.6-luna":  { inputPerM: 0.20, outputPerM: 1.20, cacheReadPerM: 0.02,  cacheWritePerM: 0.25 },
