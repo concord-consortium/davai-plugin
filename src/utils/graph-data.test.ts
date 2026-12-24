@@ -1,5 +1,7 @@
 import { AttributeKind } from "./dataset-summary";
-import { buildGraphData, classifyGraph, IGraphDataInput, POINT_CEILING, RANGE_RULE } from "./graph-data";
+import {
+  ADORNMENT_VALUES_UNAVAILABLE, buildGraphData, classifyGraph, IGraphDataInput, POINT_CEILING, RANGE_RULE
+} from "./graph-data";
 
 const axis = (attribute: string, type: AttributeKind, extra: Record<string, unknown> = {}) =>
   ({ attribute, type, ...extra });
@@ -118,12 +120,34 @@ describe("buildGraphData: dot plot split by category", () => {
     expect(data.graphType).toBe("splitDotPlot");
     expect(data.caseCount).toBe(4);
     expect(data.axes.y).toEqual({ attribute: "Diet", type: "categorical", missing: 1, categories: [
-      { name: "both", count: 1 }, { name: "meat", count: 2 }, { name: "plants", count: 1 }, { name: "none", count: 0 },
+      { name: "both", count: 1 }, { name: "meat", count: 2 }, { name: "plants", count: 1 },
     ] });
     expect(data.axes.x).toMatchObject({ min: 5, max: 30, missing: 0 });
     expect(data.points).toEqual([
       { x: 5, y: "both" }, { x: 10, y: "meat" }, { x: 20, y: "meat" }, { x: 30, y: "plants" },
     ]);
+  });
+
+  it("leaves out a category when none of the shown cases have it", () => {
+    // CODAP lists every category in the dataset; a graph with those cases hidden has no such group.
+    const data = buildGraphData(input({ x: num, y: { ...cat, categoryOrder: ["both", "meat", "plants"] },
+      cases: [{ x: 10, y: "meat" }, { x: 30, y: "plants" }] }));
+    expect(data.axes.y?.categories).toEqual([{ name: "meat", count: 1 }, { name: "plants", count: 1 }]);
+  });
+
+  it("keeps a category whose only cases have no value on the other axis, with a count of 0", () => {
+    const data = buildGraphData(input({ x: num, y: cat, cases: [{ x: 10, y: "meat" }, { x: "", y: "both" }] }));
+    expect(data.axes.y?.categories).toEqual([{ name: "meat", count: 1 }, { name: "both", count: 0 }]);
+  });
+
+  it("does not pass a single annotation value off as every group's", () => {
+    const adornments = [
+      { type: "Mean" as const, isVisible: true, value: 23.4 },
+      { type: "LSRL" as const, isVisible: true, slope: 2, intercept: 1, rSquared: 0.5 },
+    ];
+    const data = buildGraphData(input({ x: num, y: cat, cases: [{ x: 10, y: "meat" }], adornments }));
+    expect(data.adornments).toEqual([{ type: "Mean", isVisible: true }, { type: "LSRL", isVisible: true }]);
+    expect(data.adornmentNote).toBe(ADORNMENT_VALUES_UNAVAILABLE);
   });
 
   it("uses first-appearance order when CODAP gives none", () => {
@@ -148,7 +172,7 @@ describe("buildGraphData: dot plot split by category", () => {
 
 describe("buildGraphData: two categorical axes", () => {
   it("gives a count for every cell including empty ones, and no points", () => {
-    const data = buildGraphData(input({ x: cat2, y: cat, cases: [
+    const data = buildGraphData(input({ x: { ...cat2, categoryOrder: ["air", "land", "water"] }, y: cat, cases: [
       { x: "land", y: "meat" }, { x: "land", y: "meat" }, { x: "water", y: "plants" }, { x: "land", y: null },
     ] }));
     expect(data.graphType).toBe("categorical");

@@ -11,6 +11,10 @@ export const SCATTER_GRID_SIZE = 10;
 export const RANGE_RULE =
   "Each range includes its lower value and excludes its upper value, except the last range, which includes both.";
 
+export const ADORNMENT_VALUES_UNAVAILABLE =
+  "Each group has its own value for these annotations, and the values are not available. " +
+  "Say which annotations are shown, and that you can't give their exact values.";
+
 export type GraphKind = "dotPlot" | "splitDotPlot" | "categorical" | "scatterPlot" | "other";
 
 export interface IGraphAxisInput {
@@ -62,6 +66,7 @@ export interface IGraphData {
   gridBins?: Array<{ xFrom: number; xTo: number; yFrom: number; yTo: number; count: number }>;
   rangeRule?: string;
   adornments: IAdornmentData[];
+  adornmentNote?: string;
 }
 
 export interface IGraphDataError { error: "graph data unavailable" }
@@ -150,9 +155,11 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
         axis.max = axisRange.max;
       }
     } else if (axisInput.type === "categorical") {
-      // Listed categories with no drawn points are kept, since the axis still shows them.
-      const order = axisInput.categoryOrder ?? [];
-      const names = Array.from(new Set([...order, ...orderCategories(values.map(String), order)]));
+      // A group is on the graph when some shown case has that category, even if none of
+      // those cases can be drawn. CODAP's list covers the whole dataset, so categories whose
+      // cases are all hidden on this graph are left out.
+      const shownCategories = resolved.map((p) => p[key]).filter((v): v is string => typeof v === "string");
+      const names = orderCategories(shownCategories, axisInput.categoryOrder);
       categoryNames[key] = names;
       axis.categories = names.map((name) => ({ name, count: values.filter((v) => v === name).length }));
     }
@@ -162,6 +169,13 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
   const data: IGraphData = {
     graphType, caseCount: drawn.length, caseWord: input.caseWord, axes, adornments: input.adornments,
   };
+  if (graphType === "splitDotPlot" && input.adornments.length > 0) {
+    // CODAP computes an annotation per group, but only one group's value is read, and it
+    // isn't labelled with its group. Naming the annotations without values is safer than
+    // letting one group's mean stand for all of them.
+    data.adornments = input.adornments.map(({ type, isVisible }) => ({ type, isVisible }));
+    data.adornmentNote = ADORNMENT_VALUES_UNAVAILABLE;
+  }
   if (graphType === "other") return data;
 
   if (graphType === "categorical") {
