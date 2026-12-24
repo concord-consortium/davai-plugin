@@ -450,8 +450,8 @@ export const getGraphData = async (graphID: string): Promise<IGraphData | IGraph
     // axis's, and leaves attribute types null, so the kind is inferred from the values.
     const axisInput = (name: string | undefined, graphType: unknown): IGraphAxisInput | null => {
       if (!name) return null;
-      const attr = infos.find((info) => info.attributeName === name)!
-        .collection.attrs.find((a: any) => a.name === name);
+      const attr = infos.find((info) => info.attributeName === name)
+        ?.collection.attrs.find((a: any) => a.name === name);
       const codapType = typeof graphType === "string" ? graphType : attr?.type;
       const axis: IGraphAxisInput = {
         attribute: name,

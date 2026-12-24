@@ -105,38 +105,54 @@ const countByRange = (values: number[], min: number, max: number, binCount: numb
   return bins;
 };
 
+interface IPlottedAxis { key: AxisKey; input: IGraphAxisInput }
+
+const numericRange = (values: PointValue[]) => {
+  const numbers = values.filter((v): v is number => typeof v === "number");
+  return numbers.length === 0 ? undefined : {
+    values: numbers,
+    min: numbers.reduce((a, b) => Math.min(a, b)),
+    max: numbers.reduce((a, b) => Math.max(a, b)),
+  };
+};
+
 export const buildGraphData = (input: IGraphDataInput): IGraphData => {
   const graphType = classifyGraph(input);
-  const plotted = kAxisKeys.filter((key) => input[key]);
+  const plotted: IPlottedAxis[] = [];
+  for (const key of kAxisKeys) {
+    const axisInput = input[key];
+    if (axisInput) plotted.push({ key, input: axisInput });
+  }
 
   // Resolve each case to its usable values; a case is drawn only if every plotted axis has one.
   const resolved = input.cases.map((c) => {
     const point: IGraphPoint = {};
-    for (const key of plotted) point[key] = usableValue(input[key]!, c[key]);
+    for (const axis of plotted) point[axis.key] = usableValue(axis.input, c[axis.key]);
     return point;
   });
-  const drawn = resolved.filter((p) => plotted.every((key) => p[key] !== undefined));
+  const drawn = resolved.filter((p) => plotted.every((axis) => p[axis.key] !== undefined));
+  const drawnValues = (key: AxisKey) => drawn.map((p) => p[key]).filter((v): v is PointValue => v !== undefined);
 
-  const categoryNames: Partial<Record<AxisKey, string[]>> = {};
+  const categoryNames: Record<AxisKey, string[]> = { x: [], y: [] };
   const axes: IGraphData["axes"] = { x: null, y: null };
-  for (const key of plotted) {
-    const axisInput = input[key]!;
+  for (const { key, input: axisInput } of plotted) {
     const axis: IGraphAxis = {
       attribute: axisInput.attribute,
       type: axisInput.type,
       missing: resolved.filter((p) => p[key] === undefined).length,
     };
     if (axisInput.unit) axis.unit = axisInput.unit;
-    const values = drawn.map((p) => p[key]!);
+    const values = drawnValues(key);
     if (axisInput.type === "numerical") {
-      if (values.length > 0) {
-        axis.min = (values as number[]).reduce((a, b) => Math.min(a, b));
-        axis.max = (values as number[]).reduce((a, b) => Math.max(a, b));
+      const axisRange = numericRange(values);
+      if (axisRange) {
+        axis.min = axisRange.min;
+        axis.max = axisRange.max;
       }
     } else if (axisInput.type === "categorical") {
       // Listed categories with no drawn points are kept, since the axis still shows them.
       const order = axisInput.categoryOrder ?? [];
-      const names = Array.from(new Set([...order, ...orderCategories(values as string[], order)]));
+      const names = Array.from(new Set([...order, ...orderCategories(values.map(String), order)]));
       categoryNames[key] = names;
       axis.categories = names.map((name) => ({ name, count: values.filter((v) => v === name).length }));
     }
@@ -148,53 +164,61 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
   };
   if (graphType === "other") return data;
 
-  const numericKeys = plotted.filter((key) => input[key]!.type === "numerical");
-  const categoryKey = plotted.find((key) => input[key]!.type === "categorical");
-  const compare = (a: PointValue | undefined, b: PointValue | undefined, key: AxisKey) =>
-    typeof a === "number" && typeof b === "number"
-      ? a - b
-      : categoryNames[key]!.indexOf(a as string) - categoryNames[key]!.indexOf(b as string);
-
   if (graphType === "categorical") {
-    data.cells = categoryNames.x!.flatMap((x) => categoryNames.y!.map((y) => ({
+    data.cells = categoryNames.x.flatMap((x) => categoryNames.y.map((y) => ({
       x, y, count: drawn.filter((p) => p.x === x && p.y === y).length,
     })));
     return data;
   }
 
+  const numericKeys = plotted.filter((axis) => axis.input.type === "numerical").map((axis) => axis.key);
+  const categoryKey = plotted.find((axis) => axis.input.type === "categorical")?.key;
+
   if (drawn.length <= POINT_CEILING) {
+    const compare = (a: PointValue | undefined, b: PointValue | undefined, key: AxisKey) =>
+      typeof a === "number" && typeof b === "number"
+        ? a - b
+        : categoryNames[key].indexOf(String(a)) - categoryNames[key].indexOf(String(b));
     // Groups first for a split dot plot, so each group's values read in order.
-    const sortKeys: AxisKey[] = graphType === "splitDotPlot" ? [categoryKey!, numericKeys[0]] : plotted;
+    const sortKeys = categoryKey ? [categoryKey, ...numericKeys] : plotted.map((axis) => axis.key);
     data.points = [...drawn].sort((a, b) =>
       sortKeys.reduce((result, key) => result || compare(a[key], b[key], key), 0));
     return data;
   }
 
   data.rangeRule = RANGE_RULE;
-  if (graphType === "dotPlot") {
-    const axis = axes[numericKeys[0]]!;
-    data.bins = countByRange(drawn.map((p) => p[numericKeys[0]] as number), axis.min!, axis.max!, NUMERIC_BIN_COUNT);
-  } else if (graphType === "splitDotPlot") {
-    const axis = axes[numericKeys[0]]!;
-    data.groupBins = categoryNames[categoryKey!]!.map((category) => ({
-      category,
-      bins: countByRange(
-        drawn.filter((p) => p[categoryKey!] === category).map((p) => p[numericKeys[0]] as number),
-        axis.min!, axis.max!, NUMERIC_BIN_COUNT),
-    }));
-  } else {
-    const xAxis = axes.x!, yAxis = axes.y!;
-    const xRanges = rangeBounds(xAxis.min!, xAxis.max!, SCATTER_GRID_SIZE);
-    const yRanges = rangeBounds(yAxis.min!, yAxis.max!, SCATTER_GRID_SIZE);
+  if (graphType === "scatterPlot") {
+    const xRange = numericRange(drawnValues("x"));
+    const yRange = numericRange(drawnValues("y"));
+    if (!xRange || !yRange) return data;
+    const xRanges = rangeBounds(xRange.min, xRange.max, SCATTER_GRID_SIZE);
+    const yRanges = rangeBounds(yRange.min, yRange.max, SCATTER_GRID_SIZE);
     const counts = new Map<string, number>();
     for (const p of drawn) {
-      const xi = rangeIndex(p.x as number, xAxis.min!, xAxis.max!, SCATTER_GRID_SIZE);
-      const yi = rangeIndex(p.y as number, yAxis.min!, yAxis.max!, SCATTER_GRID_SIZE);
-      counts.set(`${xi},${yi}`, (counts.get(`${xi},${yi}`) ?? 0) + 1);
+      if (typeof p.x !== "number" || typeof p.y !== "number") continue;
+      const cell = `${rangeIndex(p.x, xRange.min, xRange.max, SCATTER_GRID_SIZE)},` +
+        `${rangeIndex(p.y, yRange.min, yRange.max, SCATTER_GRID_SIZE)}`;
+      counts.set(cell, (counts.get(cell) ?? 0) + 1);
     }
     data.gridBins = xRanges.flatMap((xr, xi) => yRanges.flatMap((yr, yi) => {
       const count = counts.get(`${xi},${yi}`);
       return count ? [{ xFrom: xr.from, xTo: xr.to, yFrom: yr.from, yTo: yr.to, count }] : [];
+    }));
+    return data;
+  }
+
+  const numericKey = numericKeys[0];
+  const range = numericRange(drawnValues(numericKey));
+  if (!range) return data;
+  if (graphType === "dotPlot") {
+    data.bins = countByRange(range.values, range.min, range.max, NUMERIC_BIN_COUNT);
+  } else if (categoryKey) {
+    data.groupBins = categoryNames[categoryKey].map((category) => ({
+      category,
+      bins: countByRange(
+        drawn.filter((p) => p[categoryKey] === category)
+          .map((p) => p[numericKey]).filter((v): v is number => typeof v === "number"),
+        range.min, range.max, NUMERIC_BIN_COUNT),
     }));
   }
   return data;
