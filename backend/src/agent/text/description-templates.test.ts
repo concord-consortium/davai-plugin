@@ -59,6 +59,11 @@ describe("description templates", () => {
       "even if you described it earlier in the conversation.");
   });
 
+  it("states the line-colour rule once", () => {
+    expect(scatterplotTemplate.split("more than one line").length - 1).toBe(1);
+    expect(scatterplotTemplate).toContain("an equation keeps the units the graph shows");
+  });
+
   it("offers both openings in every graph template", () => {
     for (const template of graphTemplates) {
       expect(template).toContain("I've made a");

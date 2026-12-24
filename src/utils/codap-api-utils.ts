@@ -266,7 +266,11 @@ export const getSelectionList = async (dataContextName: string): Promise<ISelect
   return response.values;
 };
 
-export const getGraphAdornments = async (graphId: number): Promise<IAdornmentData[]> => {
+// `complete` is false when CODAP could not list the graph's adornments or return one of
+// them, so a caller can tell "none" from "unknown".
+export const readGraphAdornments = async (
+  graphId: number
+): Promise<{ adornments: IAdornmentData[]; complete: boolean }> => {
   try {
     const listResponse = await codapInterface.sendRequest({
       action: "get",
@@ -274,7 +278,7 @@ export const getGraphAdornments = async (graphId: number): Promise<IAdornmentDat
     }) as IResult;
 
     if (!listResponse.success || !Array.isArray(listResponse.values)) {
-      return [];
+      return { adornments: [], complete: false };
     }
 
     const visibleAdornments = listResponse.values.filter(
@@ -282,6 +286,7 @@ export const getGraphAdornments = async (graphId: number): Promise<IAdornmentDat
     );
 
     const results: IAdornmentData[] = [];
+    let complete = true;
     for (const adornment of visibleAdornments) {
       try {
         const detailResponse = await codapInterface.sendRequest({
@@ -290,6 +295,7 @@ export const getGraphAdornments = async (graphId: number): Promise<IAdornmentDat
         }) as IResult;
 
         if (!detailResponse.success || !detailResponse.values?.data?.[0]) {
+          complete = false;
           continue;
         }
 
@@ -331,15 +337,19 @@ export const getGraphAdornments = async (graphId: number): Promise<IAdornmentDat
         }
       } catch (err) {
         console.warn(`Failed to get adornment data for ${adornment.type}:`, err);
+        complete = false;
       }
     }
 
-    return results;
+    return { adornments: results, complete };
   } catch (err) {
     console.warn("Failed to get graph adornments:", err);
-    return [];
+    return { adornments: [], complete: false };
   }
 };
+
+export const getGraphAdornments = async (graphId: number): Promise<IAdornmentData[]> =>
+  (await readGraphAdornments(graphId)).adornments;
 
 // CODAP plot types that have a description template. A histogram, bar chart, binned plot or
 // line plot on the same attributes is described without one.
@@ -462,6 +472,7 @@ export const getGraphData = async (graphID: string): Promise<IGraphData | IGraph
       return axis;
     };
 
+    const adornmentResult = await readGraphAdornments(Number(graphID));
     const extraY = (graph.yAttributeNames?.length ?? 0) > 1 || !!graph.y2AttributeName;
     const deepestCollection = dataContext.collections[deepest];
     return buildGraphData({
@@ -474,7 +485,8 @@ export const getGraphData = async (graphID: string): Promise<IGraphData | IGraph
         ...(axisNames.x ? { x: c.values[axisNames.x] } : {}),
         ...(axisNames.y ? { y: c.values[axisNames.y] } : {}),
       })),
-      adornments: await getGraphAdornments(Number(graphID)),
+      adornments: adornmentResult.adornments,
+      adornmentsUnreadable: !adornmentResult.complete,
     });
   } catch (err) {
     console.error("Failed to get graph data:", err);

@@ -521,7 +521,7 @@ describe("getGraphData", () => {
       graphType: "dotPlot",
       caseCount: 4,
       caseWord: "cases",
-      axes: { x: { attribute: "LifeSpan", type: "numerical", unit: "years", missing: 1, min: 14, max: 70 }, y: null },
+      axes: { x: { attribute: "LifeSpan", type: "numerical", unit: "years", missing: 1, dataMin: 14, dataMax: 70 }, y: null },
       points: [{ x: 14 }, { x: 19 }, { x: 40 }, { x: 70 }],
       adornments: [],
     });
@@ -533,7 +533,7 @@ describe("getGraphData", () => {
     const data: any = await getGraphData("7");
     expect(data.caseCount).toBe(2);
     expect(data.points).toEqual([{ x: 14 }, { x: 40 }]);
-    expect(data.axes.x).toMatchObject({ min: 14, max: 40, missing: 1 });
+    expect(data.axes.x).toMatchObject({ dataMin: 14, dataMax: 40, missing: 1 });
   });
 
   it("leaves out cases hidden with Hide Unselected Cases", async () => {
@@ -580,6 +580,37 @@ describe("getGraphData", () => {
     expect(data.graphType).toBe("splitDotPlot");
     expect(data.caseWord).toBe("animals");
     expect(data.points).toEqual([{ x: 30, y: "plants" }]);
+  });
+
+  it("shows a parent's children when only the parent is selected", async () => {
+    const context = { name: "Mammals", title: "Mammals", collections: [
+      { name: "Diets", title: "Diets", attrs: [{ name: "Diet", type: null }] },
+      { name: "Animals", title: "Animals", attrs: [{ name: "LifeSpan", type: null }] },
+    ] };
+    const cases = {
+      Diets: [kCase(10, { Diet: "meat" }), kCase(11, { Diet: "plants" })],
+      Animals: [kCase(1, { LifeSpan: 5 }, 10), kCase(2, { LifeSpan: 9 }, 10), kCase(3, { LifeSpan: 30 }, 11)],
+    };
+    installFakeCodap({ dataContext: context, cases, selection: [10],
+      graph: { ...kDotPlot, displayOnlySelectedCases: true } });
+    expect(((await getGraphData("7")) as any).points).toEqual([{ x: 5 }, { x: 9 }]);
+  });
+
+  it("treats a numeric attribute as categories when the graph does", async () => {
+    // "Treat as Categorical" on the x axis: CODAP reports the axis type, and it wins over the values.
+    installFakeCodap(fake({ graph: { ...kDotPlot, plotType: "dotChart", xAttributeType: "categorical",
+      yAttributeName: "Diet" } }));
+    const data: any = await getGraphData("7");
+    expect(data.graphType).toBe("categorical");
+    expect(data.axes.x.categories.map((c: any) => c.name)).toEqual(["70", "19", "14", "40"]);
+    expect(data.axes.x.dataMin).toBeUndefined();
+  });
+
+  it("says the annotations could not be read when CODAP fails to list them", async () => {
+    installFakeCodap(fake({ fail: ["component[7].adornmentList"] }));
+    const data: any = await getGraphData("7");
+    expect(data.caseCount).toBe(4);
+    expect(data.adornmentNote).toMatch(/could not be read/);
   });
 
   it("passes CODAP's category order through", async () => {

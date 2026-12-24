@@ -1,6 +1,6 @@
 import { AttributeKind } from "./dataset-summary";
 import {
-  ADORNMENT_VALUES_UNAVAILABLE, buildGraphData, classifyGraph, IGraphDataInput, POINT_CEILING, RANGE_RULE
+  ADORNMENT_VALUES_UNAVAILABLE, ADORNMENTS_UNREADABLE, buildGraphData, classifyGraph, IGraphDataInput, POINT_CEILING, RANGE_RULE
 } from "./graph-data";
 
 const axis = (attribute: string, type: AttributeKind, extra: Record<string, unknown> = {}) =>
@@ -52,7 +52,7 @@ describe("buildGraphData: dot plot", () => {
       graphType: "dotPlot",
       caseCount: 3,
       caseWord: "mammals",
-      axes: { x: { attribute: "LifeSpan", type: "numerical", unit: "years", missing: 1, min: 3, max: 80 }, y: null },
+      axes: { x: { attribute: "LifeSpan", type: "numerical", unit: "years", missing: 1, dataMin: 3, dataMax: 80 }, y: null },
       points: [{ x: 3 }, { x: 25 }, { x: 80 }],
       adornments: [],
     });
@@ -97,6 +97,31 @@ describe("buildGraphData: dot plot", () => {
     expect(bins![19]).toEqual({ from: 95, to: 100, count: 1 });
   });
 
+  it("counts a value on a range boundary in the range that starts there, whatever the arithmetic", () => {
+    // 3..80 in 20 ranges: the boundaries are not exact in floating point (6.85, 10.7, ...).
+    const edges = Array.from({ length: 19 }, (_, i) => Number((3 + (i + 1) * 3.85).toPrecision(10)));
+    const cases = [{ x: 3 }, { x: 80 }, ...edges.map((x) => ({ x })), ...Array.from({ length: 500 }, () => ({ x: 4 }))];
+    const { bins } = buildGraphData(input({ x: num, cases }));
+    expect(bins).toHaveLength(20);
+    expect(bins![0].count).toBe(501);                       // 3 and the 500 fours; 6.85 is not here
+    for (let i = 1; i < 19; i++) expect(bins![i].count).toBe(1);
+    expect(bins![19].count).toBe(2);                        // its own boundary value and 80
+    for (let i = 0; i < 19; i++) expect(bins![i].to).toBe(bins![i + 1].from);
+  });
+
+  it("gives range boundaries without floating-point noise", () => {
+    const cases = [{ x: 3 }, { x: 80 }, ...Array.from({ length: 500 }, () => ({ x: 4 }))];
+    const { bins } = buildGraphData(input({ x: num, cases }));
+    expect(bins!.map((b) => b.to).slice(0, 4)).toEqual([6.85, 10.7, 14.55, 18.4]);
+    expect(bins![19]).toMatchObject({ from: 76.15, to: 80 });
+  });
+
+  it("says so when the graph's annotations could not be read", () => {
+    const data = buildGraphData(input({ x: num, cases: [{ x: 1 }], adornmentsUnreadable: true }));
+    expect(data.adornments).toEqual([]);
+    expect(data.adornmentNote).toBe(ADORNMENTS_UNREADABLE);
+  });
+
   it("uses one range when every value is the same", () => {
     const { bins } = buildGraphData(input({ x: num, cases: Array.from({ length: 600 }, () => ({ x: 7 })) }));
     expect(bins).toEqual([{ from: 7, to: 7, count: 600 }]);
@@ -122,7 +147,7 @@ describe("buildGraphData: dot plot split by category", () => {
     expect(data.axes.y).toEqual({ attribute: "Diet", type: "categorical", missing: 1, categories: [
       { name: "both", count: 1 }, { name: "meat", count: 2 }, { name: "plants", count: 1 },
     ] });
-    expect(data.axes.x).toMatchObject({ min: 5, max: 30, missing: 0 });
+    expect(data.axes.x).toMatchObject({ dataMin: 5, dataMax: 30, missing: 0 });
     expect(data.points).toEqual([
       { x: 5, y: "both" }, { x: 10, y: "meat" }, { x: 20, y: "meat" }, { x: 30, y: "plants" },
     ]);
@@ -195,8 +220,8 @@ describe("buildGraphData: scatterplot", () => {
     expect(data.graphType).toBe("scatterPlot");
     expect(data.caseCount).toBe(3);
     expect(data.points).toEqual([{ x: 1, y: 9 }, { x: 2, y: 7 }, { x: 2, y: 50 }]);
-    expect(data.axes.x).toMatchObject({ min: 1, max: 2, missing: 1 });
-    expect(data.axes.y).toMatchObject({ min: 7, max: 50, missing: 1 });
+    expect(data.axes.x).toMatchObject({ dataMin: 1, dataMax: 2, missing: 1 });
+    expect(data.axes.y).toMatchObject({ dataMin: 7, dataMax: 50, missing: 1 });
   });
 
   it("sends only non-empty grid cells above the ceiling", () => {
@@ -224,7 +249,7 @@ describe("buildGraphData: other graphs and adornments", () => {
       graphType: "other",
       caseCount: 2,
       caseWord: "mammals",
-      axes: { x: { attribute: "LifeSpan", type: "numerical", unit: "years", missing: 0, min: 1, max: 2 }, y: null },
+      axes: { x: { attribute: "LifeSpan", type: "numerical", unit: "years", missing: 0, dataMin: 1, dataMax: 2 }, y: null },
       adornments: [],
     });
   });

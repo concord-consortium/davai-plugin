@@ -15,6 +15,10 @@ export const ADORNMENT_VALUES_UNAVAILABLE =
   "Each group has its own value for these annotations, and the values are not available. " +
   "Say which annotations are shown, and that you can't give their exact values.";
 
+export const ADORNMENTS_UNREADABLE =
+  "The annotations on this graph could not be read. Describe any you can see in the image, " +
+  "and say that you can't give their exact values.";
+
 export type GraphKind = "dotPlot" | "splitDotPlot" | "categorical" | "scatterPlot" | "other";
 
 export interface IGraphAxisInput {
@@ -35,6 +39,8 @@ export interface IGraphDataInput {
   // Only the cases the graph shows, with only the plotted attributes' values.
   cases: Array<{ x?: unknown; y?: unknown }>;
   adornments: IAdornmentData[];
+  // True when CODAP could not say which annotations the graph has.
+  adornmentsUnreadable?: boolean;
 }
 
 export interface ICategoryCount { name: string; count: number }
@@ -45,8 +51,9 @@ export interface IGraphAxis {
   type: AttributeKind;
   unit?: string;
   missing: number;
-  min?: number;
-  max?: number;
+  // The lowest and highest plotted values, not the ends of the axis.
+  dataMin?: number;
+  dataMax?: number;
   categories?: ICategoryCount[];
 }
 
@@ -92,21 +99,26 @@ const usableValue = (axis: IGraphAxisInput, raw: unknown): PointValue | undefine
   return isMissing(raw) ? undefined : String(raw);
 };
 
-const rangeIndex = (value: number, min: number, max: number, binCount: number) =>
-  max === min ? 0 : Math.min(binCount - 1, Math.floor(((value - min) / (max - min)) * binCount));
+// Boundaries are computed, not data, so floating-point noise (14.549999999999999) is
+// trimmed from them. Each value is then placed by comparing it with those same boundaries,
+// which keeps the counts true to RANGE_RULE.
+const kBoundaryPrecision = 10;
 
 const rangeBounds = (min: number, max: number, binCount: number) => {
   if (max === min) return [{ from: min, to: max }];
   const width = (max - min) / binCount;
-  return Array.from({ length: binCount }, (_, i) => ({
-    from: min + i * width,
-    to: i === binCount - 1 ? max : min + (i + 1) * width,
-  }));
+  const edge = (i: number) => (i === 0 ? min : i === binCount ? max : Number((min + i * width).toPrecision(kBoundaryPrecision)));
+  return Array.from({ length: binCount }, (_, i) => ({ from: edge(i), to: edge(i + 1) }));
+};
+
+const rangeIndex = (value: number, bounds: Array<{ from: number; to: number }>) => {
+  const index = bounds.findIndex((b) => value < b.to);
+  return index === -1 ? bounds.length - 1 : index;
 };
 
 const countByRange = (values: number[], min: number, max: number, binCount: number): IRangeCount[] => {
   const bins = rangeBounds(min, max, binCount).map((b) => ({ ...b, count: 0 }));
-  for (const v of values) bins[rangeIndex(v, min, max, binCount)].count++;
+  for (const v of values) bins[rangeIndex(v, bins)].count++;
   return bins;
 };
 
@@ -151,8 +163,8 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
     if (axisInput.type === "numerical") {
       const axisRange = numericRange(values);
       if (axisRange) {
-        axis.min = axisRange.min;
-        axis.max = axisRange.max;
+        axis.dataMin = axisRange.min;
+        axis.dataMax = axisRange.max;
       }
     } else if (axisInput.type === "categorical") {
       // A group is on the graph when some shown case has that category, even if none of
@@ -176,6 +188,7 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
     data.adornments = input.adornments.map(({ type, isVisible }) => ({ type, isVisible }));
     data.adornmentNote = ADORNMENT_VALUES_UNAVAILABLE;
   }
+  if (input.adornmentsUnreadable) data.adornmentNote = ADORNMENTS_UNREADABLE;
   if (graphType === "other") return data;
 
   if (graphType === "categorical") {
@@ -210,8 +223,7 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
     const counts = new Map<string, number>();
     for (const p of drawn) {
       if (typeof p.x !== "number" || typeof p.y !== "number") continue;
-      const cell = `${rangeIndex(p.x, xRange.min, xRange.max, SCATTER_GRID_SIZE)},` +
-        `${rangeIndex(p.y, yRange.min, yRange.max, SCATTER_GRID_SIZE)}`;
+      const cell = `${rangeIndex(p.x, xRanges)},${rangeIndex(p.y, yRanges)}`;
       counts.set(cell, (counts.get(cell) ?? 0) + 1);
     }
     data.gridBins = xRanges.flatMap((xr, xi) => yRanges.flatMap((yr, yi) => {

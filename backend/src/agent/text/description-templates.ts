@@ -195,7 +195,7 @@ Wording rules for a scatterplot:
 - Explaining what a displayed item is (an equation, the slope) is fine. Saying what it means for the data is not.
 - Be visual and descriptive, not poetic. "Dense cluster" and "at low heights and low masses" are fine. Avoid metaphors like "ribbon," "jammed," or "fan-shaped."
 - Names come from the table, not from the graph.
-- Two exceptions to the shared rules: a line's color may be named when there is more than one line, and an equation keeps the units the graph shows.`;
+- One exception to the shared rules: an equation keeps the units the graph shows.`;
 
 export const descriptionGuidance = [
   sharedDescriptionRules,
