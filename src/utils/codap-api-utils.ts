@@ -1,7 +1,7 @@
 import { codapInterface, IResult, getListOfDataContexts, getDataContext } from "@concord-consortium/codap-plugin-api";
 import { CodapItem, CodapItemValues, ICODAPComponentListItem } from "../types";
 import { ICODAPGraphModel } from "../models/codap-graph-model";
-import { IDatasetSummary, inferAttributeKind, summarizeDataset } from "./dataset-summary";
+import { AttributeKind, IDatasetSummary, inferAttributeKind, summarizeDataset } from "./dataset-summary";
 import { buildGraphData, IGraphAxisInput, IGraphData, IGraphDataError } from "./graph-data";
 
 export const adornmentTypesOfInterest = ["Mean", "Median", "Standard Deviation", "LSRL"] as const;
@@ -456,17 +456,31 @@ export const getGraphData = async (graphID: string): Promise<IGraphData | IGraph
       shown = shown.filter((c) => matching.has(c.ids[c.ids.length - 1]));
     }
 
-    // CODAP reports the x axis's type (which reflects "Treat as Categorical") but not the y
-    // axis's, and leaves attribute types null, so the kind is inferred from the values.
-    const axisInput = (name: string | undefined, graphType: unknown): IGraphAxisInput | null => {
+    // CODAP reports the x axis's type but never the y axis's, and attribute types are usually
+    // null, so values alone can't tell a numeric attribute from one the student has set to
+    // "Treat as Categorical". The plot type settles it: a scatterplot has two numerical axes,
+    // a dot chart only categorical ones, and a dot plot is numerical on its primary axis.
+    const kindFromPlot = (axisKey: "x" | "y"): AttributeKind | undefined => {
+      if (graph.plotType === "scatterPlot") return "numerical";
+      if (graph.plotType === "dotChart") return "categorical";
+      if (graph.plotType === "dotPlot" && (graph.primaryAxis === "x" || graph.primaryAxis === "y")) {
+        return graph.primaryAxis === axisKey ? "numerical" : "categorical";
+      }
+      return undefined;
+    };
+
+    const axisInput = (axisKey: "x" | "y", graphType: unknown): IGraphAxisInput | null => {
+      const name = axisNames[axisKey];
       if (!name) return null;
       const attr = infos.find((info) => info.attributeName === name)
         ?.collection.attrs.find((a: any) => a.name === name);
-      const codapType = typeof graphType === "string" ? graphType : attr?.type;
-      const axis: IGraphAxisInput = {
-        attribute: name,
-        type: inferAttributeKind(codapType, shown.map((c) => c.values[name])),
-      };
+      const values = shown.map((c) => c.values[name]);
+      const fromValues = inferAttributeKind(attr?.type, values);
+      // Dates have no template; don't let the plot type relabel them as numbers.
+      const type = fromValues === "date"
+        ? fromValues
+        : kindFromPlot(axisKey) ?? inferAttributeKind(typeof graphType === "string" ? graphType : attr?.type, values);
+      const axis: IGraphAxisInput = { attribute: name, type };
       if (attr?.unit) axis.unit = attr.unit;
       if (attr?._categoryMap?.__order) axis.categoryOrder = attr._categoryMap.__order;
       return axis;
@@ -478,8 +492,8 @@ export const getGraphData = async (graphID: string): Promise<IGraphData | IGraph
     return buildGraphData({
       isDefaultPlot: TEMPLATED_PLOT_TYPES.includes(graph.plotType) && graph.pointsAreFusedIntoBars !== true && !extraY,
       hasLegendOrSplit: !!(graph.legendAttributeName || graph.topSplitAttributeName || graph.rightSplitAttributeName),
-      x: axisInput(axisNames.x, graph.xAttributeType),
-      y: axisInput(axisNames.y, graph.yAttributeType),
+      x: axisInput("x", graph.xAttributeType),
+      y: axisInput("y", graph.yAttributeType),
       caseWord: String(deepestCollection.title || deepestCollection.name).toLowerCase(),
       cases: shown.map((c) => ({
         ...(axisNames.x ? { x: c.values[axisNames.x] } : {}),

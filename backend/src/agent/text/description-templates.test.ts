@@ -59,6 +59,11 @@ describe("description templates", () => {
       "even if you described it earlier in the conversation.");
   });
 
+  it("covers a dot plot whose attribute is on the vertical axis", () => {
+    expect(dotPlotTemplate).toContain(
+      "If the attribute is on the vertical (y) axis instead, name that axis and say there is no horizontal (x) axis.");
+  });
+
   it("states the line-colour rule once", () => {
     expect(scatterplotTemplate.split("more than one line").length - 1).toBe(1);
     expect(scatterplotTemplate).toContain("an equation keeps the units the graph shows");

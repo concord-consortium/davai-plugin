@@ -455,7 +455,8 @@ const kMammalCases = [
 ];
 
 const kDotPlot = {
-  id: 7, dataContext: "Mammals", plotType: "dotPlot", xAttributeName: "LifeSpan", xAttributeType: "numeric",
+  id: 7, dataContext: "Mammals", plotType: "dotPlot", primaryAxis: "x",
+  xAttributeName: "LifeSpan", xAttributeType: "numeric",
   hiddenCases: [], filterFormula: "", displayOnlySelectedCases: false, pointsAreFusedIntoBars: false,
 };
 
@@ -604,6 +605,57 @@ describe("getGraphData", () => {
     expect(data.graphType).toBe("categorical");
     expect(data.axes.x.categories.map((c: any) => c.name)).toEqual(["70", "19", "14", "40"]);
     expect(data.axes.x.dataMin).toBeUndefined();
+  });
+
+  describe("an axis the student has set to Treat as Categorical", () => {
+    // CODAP never reports the y axis's type, so the plot type has to settle it.
+    const context = { name: "Mammals", title: "Mammals", collections: [{ name: "Cases", title: "Cases",
+      attrs: [{ name: "LifeSpan", type: null }, { name: "Sleep", type: null }] }] };
+    const cases = { Cases: [
+      kCase(1, { LifeSpan: 70, Sleep: 3 }), kCase(2, { LifeSpan: 19, Sleep: 20 }), kCase(3, { LifeSpan: 14, Sleep: 3 }),
+    ] };
+    const graph = (overrides: any) => ({ ...kDotPlot, yAttributeName: "Sleep", ...overrides });
+
+    it("reads a numeric y attribute as groups on a dot plot whose numeric axis is x", async () => {
+      installFakeCodap({ dataContext: context, cases, graph: graph({ plotType: "dotPlot", primaryAxis: "x" }) });
+      const data: any = await getGraphData("7");
+      expect(data.graphType).toBe("splitDotPlot");
+      expect(data.axes.y).toMatchObject({ type: "categorical",
+        categories: [{ name: "3", count: 2 }, { name: "20", count: 1 }] });
+      expect(data.axes.x).toMatchObject({ type: "numerical", dataMin: 14, dataMax: 70 });
+    });
+
+    it("reads the numeric axis from the primary axis when it is y", async () => {
+      installFakeCodap({ dataContext: context, cases,
+        graph: graph({ plotType: "dotPlot", primaryAxis: "y", xAttributeType: "categorical" }) });
+      const data: any = await getGraphData("7");
+      expect(data.graphType).toBe("splitDotPlot");
+      expect(data.axes.x.type).toBe("categorical");
+      expect(data.axes.y).toMatchObject({ type: "numerical", dataMin: 3, dataMax: 20 });
+    });
+
+    it("reads both axes as categories on a dot chart", async () => {
+      installFakeCodap({ dataContext: context, cases,
+        graph: graph({ plotType: "dotChart", xAttributeType: "categorical" }) });
+      const data: any = await getGraphData("7");
+      expect(data.graphType).toBe("categorical");
+      expect(data.axes.y.type).toBe("categorical");
+      expect(data.cells).toHaveLength(6);
+    });
+
+    it("reads both axes as numbers on a scatterplot", async () => {
+      installFakeCodap({ dataContext: context, cases, graph: graph({ plotType: "scatterPlot" }) });
+      expect(((await getGraphData("7")) as any).graphType).toBe("scatterPlot");
+    });
+  });
+
+  it("describes a dot plot of a single y attribute from the y axis", async () => {
+    installFakeCodap(fake({ graph: { ...kDotPlot, xAttributeName: undefined, xAttributeType: undefined,
+      yAttributeName: "LifeSpan", primaryAxis: "y" } }));
+    const data: any = await getGraphData("7");
+    expect(data.graphType).toBe("dotPlot");
+    expect(data.axes.x).toBeNull();
+    expect(data.axes.y).toMatchObject({ type: "numerical", dataMin: 14, dataMax: 70 });
   });
 
   it("says the annotations could not be read when CODAP fails to list them", async () => {

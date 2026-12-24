@@ -109,6 +109,18 @@ describe("buildGraphData: dot plot", () => {
     for (let i = 0; i < 19; i++) expect(bins![i].to).toBe(bins![i + 1].from);
   });
 
+  it("keeps range boundaries in order for large values that are close together", () => {
+    const cases = Array.from({ length: 501 }, (_, i) => ({ x: 10000000006 + i / 500 }));
+    const { bins } = buildGraphData(input({ x: num, cases }));
+    expect(bins).toHaveLength(20);
+    expect(bins![0].from).toBe(10000000006);
+    expect(bins![19].to).toBe(10000000007);
+    for (let i = 0; i < 20; i++) expect(bins![i].from).toBeLessThan(bins![i].to);
+    for (let i = 0; i < 19; i++) expect(bins![i].to).toBe(bins![i + 1].from);
+    expect(bins!.reduce((sum, bin) => sum + bin.count, 0)).toBe(501);
+    expect(bins!.every((bin) => bin.count > 0)).toBe(true);
+  });
+
   it("gives range boundaries without floating-point noise", () => {
     const cases = [{ x: 3 }, { x: 80 }, ...Array.from({ length: 500 }, () => ({ x: 4 }))];
     const { bins } = buildGraphData(input({ x: num, cases }));

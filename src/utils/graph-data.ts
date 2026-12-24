@@ -100,15 +100,23 @@ const usableValue = (axis: IGraphAxisInput, raw: unknown): PointValue | undefine
 };
 
 // Boundaries are computed, not data, so floating-point noise (14.549999999999999) is
-// trimmed from them. Each value is then placed by comparing it with those same boundaries,
-// which keeps the counts true to RANGE_RULE.
-const kBoundaryPrecision = 10;
+// trimmed from them: each keeps six more decimal places than the width of a range needs.
+// Each value is then placed by comparing it with those same boundaries, which keeps the
+// counts true to RANGE_RULE.
+const kExtraBoundaryDecimals = 6;
 
 const rangeBounds = (min: number, max: number, binCount: number) => {
   if (max === min) return [{ from: min, to: max }];
   const width = (max - min) / binCount;
-  const edge = (i: number) => (i === 0 ? min : i === binCount ? max : Number((min + i * width).toPrecision(kBoundaryPrecision)));
-  return Array.from({ length: binCount }, (_, i) => ({ from: edge(i), to: edge(i + 1) }));
+  const decimals = Math.min(15, Math.max(0, kExtraBoundaryDecimals - Math.floor(Math.log10(width))));
+  const edges = [min];
+  for (let i = 1; i < binCount; i++) {
+    const rounded = Number((min + i * width).toFixed(decimals));
+    // Rounding must never reorder boundaries or push one outside the data's range.
+    edges.push(Math.min(max, Math.max(edges[i - 1], rounded)));
+  }
+  edges.push(max);
+  return Array.from({ length: binCount }, (_, i) => ({ from: edges[i], to: edges[i + 1] }));
 };
 
 const rangeIndex = (value: number, bounds: Array<{ from: number; to: number }>) => {
