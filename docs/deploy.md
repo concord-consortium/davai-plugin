@@ -26,12 +26,13 @@ Frontend and backend promote through **separate** paths, and there is no atomic 
 1. **Backend first.** Run `./infra/status.sh production`. If the `DEFAULT` endpoint's image isn't built from the commit being released (image tags end in the commit's short SHA) and the backend has changed since, build and deploy a new image with `./infra/deploy.sh production <image-uri>`. Test it on `DEFAULT`, which the `branch/main/` preview uses, and with `node scripts/agentcore-cognito-smoke.mjs --stack davai-agentcore-production`.
 2. **Promote.** Run `./infra/promote.sh <runtime-version>` with the version `DEFAULT` is serving, then check it with `node scripts/agentcore-cognito-smoke.mjs --stack davai-agentcore-production --qualifier production`. (Merging to `main` does **nothing** to any backend.)
 3. **Then tag & release the frontend.** Push a version tag (`vX.Y.Z`) and wait for its CI build, which publishes to `version/vX.Y.Z/`. Run the manual **Release** workflow (above) to promote that build to the production `index.html`.
-4. **Why this order.** The released frontend uses the `production` endpoint immediately. If you tag before promoting, the new frontend talks to an older backend. Keep backend changes backward-compatible with the released frontend, since promoting changes the backend under it.
+4. **Add a GitHub release entry.** Create a release for the tag on the repo's [Releases page](https://github.com/concord-consortium/davai-plugin/releases), or with `gh release create vX.Y.Z --verify-tag --title "Version X.Y.Z - Released <Month D, YYYY>" --notes-file <file>`. Follow the earlier entries: a `### ✨ Features & Improvements:` section and a `### 🐞 Bug Fixes:` section (plus `### 🛠 Maintenance:` when needed), one line per change as `*DAVAI-NNN:* <Jira summary>`, or the pull request number when there is no Jira issue.
+5. **Why this order.** The released frontend uses the `production` endpoint immediately. If you tag before promoting, the new frontend talks to an older backend. Keep backend changes backward-compatible with the released frontend, since promoting changes the backend under it.
 
 ## Rolling back
 
-- **Frontend:** run the Release workflow with an earlier tag. `v0.8.0` is the first release that runs on AgentCore, and the oldest one that works without the SAM server.
-- **`v0.7.3` and earlier** call the SAM production stack (`davai-server`). Rolling back to them only works while that stack is still deployed. Once it is deleted, fix forward with a new release instead.
+- **Frontend:** run the Release workflow with an earlier tag, no earlier than `v0.8.0`. That is the first release that runs on AgentCore.
+- **`v0.7.3` and earlier** can't be rolled back to. They call the SAM server, which was deleted in December 2026. Fix forward with a new release instead.
 - **Backend:** run `./infra/promote.sh` with the previous runtime version.
 
 ## AWS Access
