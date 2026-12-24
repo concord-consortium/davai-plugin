@@ -51,6 +51,14 @@ describe("description templates", () => {
     expect(sharedDescriptionRules).toContain("say that you can't give exact numbers");
   });
 
+  it("tells DAVAI to fetch a graph again each time it describes it", () => {
+    // A graph changes between turns (hidden cases, new data), so numbers from an earlier
+    // turn can be wrong.
+    expect(sharedDescriptionRules).toContain(
+      "A graph can change between turns. Fetch its image again every time you describe it, " +
+      "even if you described it earlier in the conversation.");
+  });
+
   it("offers both openings in every graph template", () => {
     for (const template of graphTemplates) {
       expect(template).toContain("I've made a");
