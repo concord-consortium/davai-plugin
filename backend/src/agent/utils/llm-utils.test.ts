@@ -123,68 +123,21 @@ describe("createModelInstance", () => {
     expect(model.constructor.name).toBe("ChatAnthropic");
   });
 
-  it("should set temperature 0 for Anthropic models that accept sampling params (e.g. Sonnet 4.6)", async () => {
-    await createModelInstance(JSON.stringify({ id: "claude-sonnet-4-6", provider: "Anthropic" }));
+  // API version 2026-10-21 rejects sampling parameters on every Claude model, so none is
+  // sent whatever the model's age or family.
+  it.each([
+    "claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-6", "claude-opus-4-8",
+    "claude-sonnet-5", "claude-opus-5", "claude-haiku-5-5", "claude-opus-5-6",
+    "claude-3-5-sonnet-20241022",
+  ])("sends no sampling parameters for Anthropic model %s", async (id) => {
+    await createModelInstance(JSON.stringify({ id, provider: "Anthropic" }));
 
     const callArgs = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
-    expect(callArgs.temperature).toBe(0);
-    // No top_p / invocationKwargs: @langchain/anthropic 1.x omits top_p unless explicitly set.
-    expect(callArgs.topP).toBeUndefined();
-    expect(callArgs.invocationKwargs).toBeUndefined();
-  });
-
-  it("should set temperature 0 for Opus 4.6 (not adaptive-only)", async () => {
-    await createModelInstance(JSON.stringify({ id: "claude-opus-4-6", provider: "Anthropic" }));
-
-    const callArgs = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
-    expect(callArgs.temperature).toBe(0);
-    expect(callArgs.invocationKwargs).toBeUndefined();
-  });
-
-  it("should not set sampling params for Opus 4.7+ (adaptive-only; 1.x omits/rejects them)", async () => {
-    await createModelInstance(JSON.stringify({ id: "claude-opus-4-8", provider: "Anthropic" }));
-
-    const callArgs = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
-    // Leave all sampling params unset; 1.x auto-omits them for adaptive-only models.
+    expect(callArgs.model).toBe(id);
     expect(callArgs.temperature).toBeUndefined();
     expect(callArgs.topP).toBeUndefined();
+    expect(callArgs.topK).toBeUndefined();
     expect(callArgs.invocationKwargs).toBeUndefined();
-  });
-
-  it("should not set sampling params for Sonnet 5 (adaptive-only, like Opus 4.7+)", async () => {
-    await createModelInstance(JSON.stringify({ id: "claude-sonnet-5", provider: "Anthropic" }));
-
-    const callArgs = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
-    expect(callArgs.temperature).toBeUndefined();
-    expect(callArgs.topP).toBeUndefined();
-    expect(callArgs.invocationKwargs).toBeUndefined();
-  });
-
-  it("should not set sampling params for Opus 5 (whole 5 generation is adaptive-only)", async () => {
-    await createModelInstance(JSON.stringify({ id: "claude-opus-5", provider: "Anthropic" }));
-
-    const callArgs = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
-    expect(callArgs.temperature).toBeUndefined();
-    expect(callArgs.topP).toBeUndefined();
-    expect(callArgs.invocationKwargs).toBeUndefined();
-  });
-
-  it("treats every family at generation 5+ as adaptive-only (any family name, multi-digit gens)", async () => {
-    // The gate is intentionally family-agnostic and open-ended: Mythos/Fable exist today,
-    // and future names or generations >= 10 must not silently regress to sampling params.
-    for (const id of ["claude-mythos-5", "claude-fable-5", "claude-haiku-5", "claude-opus-10", "claude-new-thing-5"]) {
-      (ChatAnthropic as unknown as jest.Mock).mockClear();
-      await createModelInstance(JSON.stringify({ id, provider: "Anthropic" }));
-      const callArgs = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
-      expect({ id, temperature: callArgs.temperature }).toEqual({ id, temperature: undefined });
-    }
-  });
-
-  it("still sets temperature 0 for legacy dashed-generation ids (claude-3-5-sonnet-*)", async () => {
-    await createModelInstance(JSON.stringify({ id: "claude-3-5-sonnet-20241022", provider: "Anthropic" }));
-
-    const callArgs = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
-    expect(callArgs.temperature).toBe(0);
   });
 
   it("routes the gpt-5.6 family through the Responses API", async () => {
