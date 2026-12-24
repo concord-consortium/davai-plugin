@@ -68,6 +68,20 @@ const isOpenAIReasoningModel = (id: string) => /^(gpt-[5-9]|o\d)/i.test(id);
 // have no effort parameter).
 const isAnthropicEffortModel = (id: string) => !/^claude-haiku-[1-4](?:-|$)/.test(id);
 
+// Generation-5 Claude models sign each thinking block against the system prompt, tools and
+// messages that came before it, and reject the block (400) if any of those has changed when
+// it is sent back. DAVAI's system prompt carries the current datasets and graphs, which do
+// change between turns, and long conversations are trimmed. So these models are told to
+// drop a block that no longer matches and carry on without that reasoning.
+// Setting thinking explicitly also matters on its own: @langchain/anthropic otherwise
+// assumes thinking is disabled and refuses the xhigh and max effort levels.
+const isAnthropicSignedThinkingModel = (id: string) => /^claude-[a-z]+(?:-[a-z]+)*-(?:[5-9]|\d{2,})(?:-|$)/.test(id);
+const kThinkingBindingBeta = "thinking-binding-controls-2026-08-01";
+const kDropMismatchedThinking = {
+  type: "adaptive",
+  block_binding: { prefix_mismatch_behavior: "drop_block" },
+};
+
 export const createModelInstance = async (llm: string, effort?: string) => {
   const llmObj = JSON.parse(llm);
   const { id, provider } = llmObj;
@@ -116,6 +130,10 @@ export const createModelInstance = async (llm: string, effort?: string) => {
       model: id,
       apiKey,
       ...(effort && isAnthropicEffortModel(id) ? { outputConfig: { effort: effort as any } } : {}),
+      ...(isAnthropicSignedThinkingModel(id) ? {
+        thinking: kDropMismatchedThinking as any,
+        betas: [kThinkingBindingBeta],
+      } : {}),
     });
   }
 

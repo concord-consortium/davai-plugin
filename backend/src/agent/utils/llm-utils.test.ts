@@ -140,6 +140,30 @@ describe("createModelInstance", () => {
     expect(callArgs.invocationKwargs).toBeUndefined();
   });
 
+  // Each thinking block these models return is signed against the system prompt it was made
+  // under, and DAVAI's system prompt carries the current datasets and graphs, which change
+  // between turns. Without drop_block the second turn of a conversation fails with a 400.
+  it.each(["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"])(
+    "tells %s to drop thinking blocks that no longer match the conversation", async (id) => {
+      await createModelInstance(JSON.stringify({ id, provider: "Anthropic" }));
+
+      const args = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
+      expect(args.thinking).toEqual({
+        type: "adaptive",
+        block_binding: { prefix_mismatch_behavior: "drop_block" },
+      });
+      expect(args.betas).toEqual(["thinking-binding-controls-2026-08-01"]);
+    });
+
+  it.each(["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-8", "claude-3-5-sonnet-20241022"])(
+    "leaves thinking alone for %s, which does not sign its thinking this way", async (id) => {
+      await createModelInstance(JSON.stringify({ id, provider: "Anthropic" }));
+
+      const args = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
+      expect(args.thinking).toBeUndefined();
+      expect(args.betas).toBeUndefined();
+    });
+
   it("routes the gpt-5.6 family through the Responses API", async () => {
     await createModelInstance(JSON.stringify({ id: "gpt-5.6-sol", provider: "OpenAI" }), "max");
 
