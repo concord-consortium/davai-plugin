@@ -8,6 +8,7 @@ import { ChatAnthropic } from "@langchain/anthropic";
 import { BaseMessage, SystemMessage, trimMessages } from "@langchain/core/messages";
 import { MemorySaver } from "@langchain/langgraph";
 import { instructions } from "../text/instructions.js";
+import { descriptionGuidance } from "../text/description-templates.js";
 import { codapApiDoc } from "../text/codap-api-documentation.js";
 import { extractToolCalls, toolCallResponse, tools } from "./tool-utils.js";
 import { tokenCounter } from "./utils.js";
@@ -21,11 +22,13 @@ const checkpointer = new MemorySaver();
 
 let llmInstances: Record<string, any> = {};
 
-// The system prompt is split at a cache boundary: the stable prefix (instructions +
-// API doc — identical for every request) versus the per-request CODAP state. Built as
-// plain strings, not a ChatPromptTemplate, so the API doc's braces need no escaping
+// The system prompt is split at a cache boundary: the stable prefix (instructions,
+// description templates and API doc — identical for every request) versus the
+// per-request CODAP state. Built as plain strings, not a ChatPromptTemplate, so the API doc's braces need no escaping
 // and Anthropic's cache_control content blocks can be attached directly.
 const STABLE_SYSTEM_PREFIX = `${instructions}
+
+${descriptionGuidance}
 
       ### CODAP API documentation:
       ${codapApiDoc}`;

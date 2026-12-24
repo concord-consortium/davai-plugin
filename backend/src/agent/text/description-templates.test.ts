@@ -1,0 +1,72 @@
+import {
+  categoricalGraphTemplate, datasetTemplate, descriptionGuidance, dotPlotTemplate, scatterplotTemplate,
+  sharedDescriptionRules, splitDotPlotTemplate
+} from "./description-templates";
+
+const graphTemplates = [dotPlotTemplate, splitDotPlotTemplate, categoricalGraphTemplate, scatterplotTemplate];
+
+describe("description templates", () => {
+  it("joins the shared rules and five templates in order", () => {
+    const parts = [sharedDescriptionRules, datasetTemplate, ...graphTemplates];
+    let from = 0;
+    for (const part of parts) {
+      const at = descriptionGuidance.indexOf(part, from);
+      expect(at).toBeGreaterThanOrEqual(from);
+      from = at + part.length;
+    }
+  });
+
+  it.each([
+    'Say "data points," not "dots."',
+    "Never list more than three values in a row.",
+    "Don't put quotation marks around attribute or category names.",
+    "Don't praise the student",
+    "Don't give the axis minimum, maximum, or tick increments.",
+    '"Here are some things we could do together:"',
+    "Don't describe the color or shape of the data points.",
+    "Don't name individual [cases] unless the student asks.",
+    "Describe position by the data, not the page",
+  ])("states the shared rule %s exactly once", (rule) => {
+    expect(descriptionGuidance.split(rule).length - 1).toBe(1);
+  });
+
+  it.each([
+    ["dot plot", dotPlotTemplate,
+      ["Distribution of the Data", "Graph Annotations", "tallest stack", 'not "in columns."']],
+    ["split dot plot", splitDotPlotTemplate,
+      ["Distribution of Each Group", "Comparison Across Groups", "Don't compare groups yet", "the both diet group"]],
+    ["categorical graph", categoricalGraphTemplate,
+      ["Where the Data Points Are", "the cell with the most data points", "the both habitat column"]],
+    ["scatterplot", scatterplotTemplate,
+      ["Pattern of the Data Points", "Lines and Values on the Graph", 'never "stacked."', "fan-shaped"]],
+    ["dataset", datasetTemplate,
+      ["Attributes (Columns)", "If there are more than 12 attributes", "What are you curious about? We could:",
+        "If the student asks again"]],
+  ])("keeps the %s template's own content", (_name, template, phrases) => {
+    for (const phrase of phrases) expect(template).toContain(phrase);
+  });
+
+  it("tells DAVAI where the numbers come from", () => {
+    expect(sharedDescriptionRules).toContain("call get_dataset_summary");
+    expect(sharedDescriptionRules).toContain("say that you can't give exact numbers");
+  });
+
+  it("offers both openings in every graph template", () => {
+    for (const template of graphTemplates) {
+      expect(template).toContain("I've made a");
+      expect(template).toContain("This is a");
+    }
+  });
+
+  it("gives every template options for Ideas to Explore", () => {
+    for (const template of [datasetTemplate, ...graphTemplates]) {
+      expect(template).toContain("Ideas to Explore");
+      expect(template).toContain("ptions might include:");
+    }
+  });
+
+  it("has no mammal-specific rule and no margin notes", () => {
+    expect(descriptionGuidance).not.toContain('Say "these mammals"');
+    expect(descriptionGuidance).not.toMatch(/\[call \d+\]|\[Dan\]/);
+  });
+});

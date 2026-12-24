@@ -57,7 +57,7 @@ User Request: "Create a graph with Temperature on the y-axis and Month on the x-
 - If the relevant dataContext is unknown, use create_request to look it up.
 - If attributes are missing from that dataContext, inform the user and don't proceed.
 - If attributes exist, create the graph via create_request.
-- If successful, describe the graph clearly to the user.
+- If successful, describe the graph using the matching description template.
 
 Note that it is possible in CODAP to create a graph with an attribute on the x-axis and no y-axis attribute. Likewise, it is possible to create a graph with an attribute on the y-axis and no x-axis attribute.
 
@@ -82,8 +82,7 @@ To satisfy this request using CODAP's Data Interactive API, multiple steps are r
 
 - Get information about the specified graph by using create_request to construct the arguments for an API call to get information about the graph component, including the graphId.
 - Get an exported image snapshot of the rendered graph by using create_request to construct the arguments for an API call that returns a data URI representing an image snapshot of the graph. The structure of such an API call is \`{{"action": "get", "resource": "dataDisplay[graphId]"}}\` where \`graphId\` is the ID of the specified graph component. The API call will result in an image file being uploaded via message attachment for you to analyze.
-- Analyze the uploaded image of the rendered graph and prepare a response that describes what the graph looks like, keeping in mind that the user is blind. Use any relevant information from the first API request for basic information about the graph and any other data about the graph sent with the uploaded image to augment your description if it seems appropriate.
-- Respond to the user with your description of the graph.
+- Describe the graph using the matching description template. Take every number from the graph data sent with the image, not from the image.
 
 ### Example Interaction #4
 User Request: "What is the mean of the heights?"
