@@ -208,19 +208,43 @@ describe("buildGraphData: dot plot split by category", () => {
 });
 
 describe("buildGraphData: two categorical axes", () => {
-  it("gives a count for every cell including empty ones, and no points", () => {
+  it("lists only the cells that have data points, with totals for the grid", () => {
     const data = buildGraphData(input({ x: { ...cat2, categoryOrder: ["air", "land", "water"] }, y: cat, cases: [
       { x: "land", y: "meat" }, { x: "land", y: "meat" }, { x: "water", y: "plants" }, { x: "land", y: null },
     ] }));
     expect(data.graphType).toBe("categorical");
     expect(data.caseCount).toBe(3);
     expect(data.points).toBeUndefined();
-    expect(data.cells).toEqual([
-      { x: "land", y: "meat", count: 2 }, { x: "land", y: "plants", count: 0 },
-      { x: "water", y: "meat", count: 0 }, { x: "water", y: "plants", count: 1 },
-    ]);
+    expect(data.cells).toEqual([{ x: "land", y: "meat", count: 2 }, { x: "water", y: "plants", count: 1 }]);
+    expect(data.cellCount).toBe(4);
+    expect(data.emptyCellCount).toBe(2);
+    expect(data.cellsNotListed).toBeUndefined();
     expect(data.axes.x?.categories).toEqual([{ name: "land", count: 2 }, { name: "water", count: 1 }]);
     expect(data.axes.y?.missing).toBe(1);
+  });
+});
+
+describe("buildGraphData: a large categorical graph", () => {
+  it("does not build every category pair", () => {
+    // 501 distinct categories on each axis is 251,001 cells, almost all empty.
+    const cases = Array.from({ length: 501 }, (_, i) => ({ x: `h${i}`, y: `d${i}` }));
+    const started = Date.now();
+    const data = buildGraphData(input({ x: cat2, y: cat, cases }));
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(data.cellCount).toBe(251001);
+    expect(data.emptyCellCount).toBe(250500);
+    expect(data.cells).toHaveLength(POINT_CEILING);
+    expect(data.cellsNotListed).toBe(1);
+  });
+
+  it("lists the cells with the most data points when there are too many to list", () => {
+    const cases = [
+      ...Array.from({ length: 501 }, (_, i) => ({ x: `h${i}`, y: "d" })),
+      { x: "h500", y: "d" }, { x: "h500", y: "d" },
+    ];
+    const data = buildGraphData(input({ x: cat2, y: cat, cases }));
+    expect(data.cells).toContainEqual({ x: "h500", y: "d", count: 3 });
+    expect(data.cellsNotListed).toBe(1);
   });
 });
 
@@ -264,6 +288,14 @@ describe("buildGraphData: other graphs and adornments", () => {
       axes: { x: { attribute: "LifeSpan", type: "numerical", unit: "years", missing: 0, dataMin: 1, dataMax: 2 }, y: null },
       adornments: [],
     });
+  });
+
+  it("does not pass one panel's annotation values off as the whole graph's when the graph is split", () => {
+    const adornments = [{ type: "Mean" as const, isVisible: true, value: 23.4 }];
+    const data = buildGraphData(input({ x: num, hasLegendOrSplit: true, cases: [{ x: 1 }], adornments }));
+    expect(data.graphType).toBe("other");
+    expect(data.adornments).toEqual([{ type: "Mean", isVisible: true }]);
+    expect(data.adornmentNote).toBe(ADORNMENT_VALUES_UNAVAILABLE);
   });
 
   it("passes adornments through unchanged", () => {

@@ -400,6 +400,7 @@ interface IFakeCodap {
   graph?: any;
   selection?: number[];
   formulaMatches?: Record<string, number[]>; // formula -> matching case ids
+  adornmentList?: any[];
   fail?: string[];                           // resources answered with success: false
   reject?: string[];                         // resources whose request rejects
 }
@@ -423,7 +424,7 @@ const installFakeCodap = (fake: IFakeCodap) => {
     }
     const search = resource.match(/\.caseFormulaSearch\[(.+)\]$/);
     if (search) return { success: true, values: (fake.formulaMatches?.[search[1]] ?? []).map((id) => ({ id })) };
-    if (resource.endsWith(".adornmentList")) return { success: true, values: [] };
+    if (resource.endsWith(".adornmentList")) return { success: true, values: fake.adornmentList ?? [] };
     if (/^component\[\d+\]$/.test(resource)) return { success: true, values: fake.graph };
     return { success: false, values: { error: `unexpected ${resource}` } };
   });
@@ -640,13 +641,47 @@ describe("getGraphData", () => {
       const data: any = await getGraphData("7");
       expect(data.graphType).toBe("categorical");
       expect(data.axes.y.type).toBe("categorical");
-      expect(data.cells).toHaveLength(6);
+      expect(data.cellCount).toBe(6);
+      expect(data.cells).toHaveLength(3);
     });
 
     it("reads both axes as numbers on a scatterplot", async () => {
       installFakeCodap({ dataContext: context, cases, graph: graph({ plotType: "scatterPlot" }) });
       expect(((await getGraphData("7")) as any).graphType).toBe("scatterPlot");
     });
+  });
+
+  it("reads dates as categories when the graph treats them that way", async () => {
+    const context = { name: "D", title: "D", collections: [{ name: "Cases", title: "Cases",
+      attrs: [{ name: "Born", type: null }, { name: "Diet", type: null }] }] };
+    const cases = { Cases: [
+      kCase(1, { Born: "2011-11-20", Diet: "meat" }), kCase(2, { Born: "1998-03-01", Diet: "plants" }),
+    ] };
+    installFakeCodap({ dataContext: context, cases, graph: { ...kDotPlot, dataContext: "D", plotType: "dotChart",
+      xAttributeName: "Born", xAttributeType: "categorical", yAttributeName: "Diet" } });
+    const data: any = await getGraphData("7");
+    expect(data.graphType).toBe("categorical");
+    expect(data.axes.x.type).toBe("categorical");
+  });
+
+  it("still gives a date axis no template when the graph plots it on a scale", async () => {
+    const context = { name: "D", title: "D", collections: [{ name: "Cases", title: "Cases",
+      attrs: [{ name: "Born", type: null }] }] };
+    installFakeCodap({ dataContext: context, cases: { Cases: [kCase(1, { Born: "2011-11-20" })] },
+      graph: { ...kDotPlot, dataContext: "D", xAttributeName: "Born", xAttributeType: "date" } });
+    expect(((await getGraphData("7")) as any).graphType).toBe("other");
+  });
+
+  it("says the annotations could not all be read when the graph shows a kind it cannot read", async () => {
+    installFakeCodap(fake({ adornmentList: [{ type: "Movable Value", isVisible: true }] }));
+    const data: any = await getGraphData("7");
+    expect(data.adornments).toEqual([]);
+    expect(data.adornmentNote).toMatch(/could not be read/);
+  });
+
+  it("adds no note for annotations that are not visible", async () => {
+    installFakeCodap(fake({ adornmentList: [{ type: "Movable Value", isVisible: false }] }));
+    expect(((await getGraphData("7")) as any).adornmentNote).toBeUndefined();
   });
 
   it("describes a dot plot of a single y attribute from the y axis", async () => {

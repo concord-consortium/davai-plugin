@@ -59,6 +59,15 @@ describe("description templates", () => {
       "even if you described it earlier in the conversation.");
   });
 
+  it("chooses the template from the graph data's graphType", () => {
+    // A histogram or a graph with a legend has the same axes as a dot plot but no template.
+    for (const type of ["dotPlot", "splitDotPlot", "categorical", "scatterPlot"]) {
+      expect(sharedDescriptionRules).toContain(`graphType ${type}`);
+    }
+    expect(sharedDescriptionRules).toContain(
+      "If graphType is other, or the graph data is unavailable, there is no template.");
+  });
+
   it("covers a dot plot whose attribute is on the vertical axis", () => {
     expect(dotPlotTemplate).toContain(
       "If the attribute is on the vertical (y) axis instead, name that axis and say there is no horizontal (x) axis.");

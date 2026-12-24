@@ -69,7 +69,14 @@ export interface IGraphData {
   points?: IGraphPoint[];
   bins?: IRangeCount[];
   groupBins?: Array<{ category: string; bins: IRangeCount[] }>;
+  // Two categorical axes: the cells that hold data points, in axis order. A graph can have
+  // far more cells than points, so empty cells are counted, not listed.
   cells?: Array<{ x: string; y: string; count: number }>;
+  cellCount?: number;
+  emptyCellCount?: number;
+  // Present when there are more occupied cells than can be listed; the ones listed are
+  // those with the most data points.
+  cellsNotListed?: number;
   gridBins?: Array<{ xFrom: number; xTo: number; yFrom: number; yTo: number; count: number }>;
   rangeRule?: string;
   adornments: IAdornmentData[];
@@ -181,7 +188,9 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
       const shownCategories = resolved.map((p) => p[key]).filter((v): v is string => typeof v === "string");
       const names = orderCategories(shownCategories, axisInput.categoryOrder);
       categoryNames[key] = names;
-      axis.categories = names.map((name) => ({ name, count: values.filter((v) => v === name).length }));
+      const counts = new Map<string, number>();
+      for (const v of values) counts.set(String(v), (counts.get(String(v)) ?? 0) + 1);
+      axis.categories = names.map((name) => ({ name, count: counts.get(name) ?? 0 }));
     }
     axes[key] = axis;
   }
@@ -189,8 +198,8 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
   const data: IGraphData = {
     graphType, caseCount: drawn.length, caseWord: input.caseWord, axes, adornments: input.adornments,
   };
-  if (graphType === "splitDotPlot" && input.adornments.length > 0) {
-    // CODAP computes an annotation per group, but only one group's value is read, and it
+  if ((graphType === "splitDotPlot" || input.hasLegendOrSplit) && input.adornments.length > 0) {
+    // CODAP computes an annotation per group or panel, but only one value is read, and it
     // isn't labelled with its group. Naming the annotations without values is safer than
     // letting one group's mean stand for all of them.
     data.adornments = input.adornments.map(({ type, isVisible }) => ({ type, isVisible }));
@@ -200,9 +209,25 @@ export const buildGraphData = (input: IGraphDataInput): IGraphData => {
   if (graphType === "other") return data;
 
   if (graphType === "categorical") {
-    data.cells = categoryNames.x.flatMap((x) => categoryNames.y.map((y) => ({
-      x, y, count: drawn.filter((p) => p.x === x && p.y === y).length,
-    })));
+    const xIndex = new Map(categoryNames.x.map((name, i) => [name, i]));
+    const yIndex = new Map(categoryNames.y.map((name, i) => [name, i]));
+    const occupied = new Map<string, { x: string; y: string; count: number }>();
+    for (const p of drawn) {
+      const key = `${xIndex.get(String(p.x))},${yIndex.get(String(p.y))}`;
+      const cell = occupied.get(key);
+      if (cell) cell.count++;
+      else occupied.set(key, { x: String(p.x), y: String(p.y), count: 1 });
+    }
+    const inAxisOrder = (a: { x: string; y: string }, b: { x: string; y: string }) =>
+      (xIndex.get(a.x) ?? 0) - (xIndex.get(b.x) ?? 0) || (yIndex.get(a.y) ?? 0) - (yIndex.get(b.y) ?? 0);
+    let cells = Array.from(occupied.values());
+    data.cellCount = categoryNames.x.length * categoryNames.y.length;
+    data.emptyCellCount = data.cellCount - cells.length;
+    if (cells.length > POINT_CEILING) {
+      data.cellsNotListed = cells.length - POINT_CEILING;
+      cells = cells.sort((a, b) => b.count - a.count || inAxisOrder(a, b)).slice(0, POINT_CEILING);
+    }
+    data.cells = cells.sort(inAxisOrder);
     return data;
   }
 

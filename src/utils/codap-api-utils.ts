@@ -286,7 +286,11 @@ export const readGraphAdornments = async (
     );
 
     const results: IAdornmentData[] = [];
-    let complete = true;
+    // A visible adornment of a kind that isn't read (a movable value, say) is on the graph
+    // all the same, so the result is not the whole picture.
+    let complete = !listResponse.values.some(
+      (a: any) => a.isVisible && !adornmentTypesOfInterest.includes(a.type)
+    );
     for (const adornment of visibleAdornments) {
       try {
         const detailResponse = await codapInterface.sendRequest({
@@ -476,10 +480,12 @@ export const getGraphData = async (graphID: string): Promise<IGraphData | IGraph
         ?.collection.attrs.find((a: any) => a.name === name);
       const values = shown.map((c) => c.values[name]);
       const fromValues = inferAttributeKind(attr?.type, values);
-      // Dates have no template; don't let the plot type relabel them as numbers.
-      const type = fromValues === "date"
-        ? fromValues
-        : kindFromPlot(axisKey) ?? inferAttributeKind(typeof graphType === "string" ? graphType : attr?.type, values);
+      // What the graph says comes first. The one exception: dates plotted on a scale have
+      // no template, so the plot type mustn't relabel them as numbers.
+      const fromPlot = graphType === "categorical" ? "categorical" : kindFromPlot(axisKey);
+      const type = fromPlot === "categorical" ? fromPlot
+        : fromValues === "date" ? fromValues
+        : fromPlot ?? inferAttributeKind(typeof graphType === "string" ? graphType : attr?.type, values);
       const axis: IGraphAxisInput = { attribute: name, type };
       if (attr?.unit) axis.unit = attr.unit;
       if (attr?._categoryMap?.__order) axis.categoryOrder = attr._categoryMap.__order;
