@@ -145,18 +145,10 @@ export type ScatterNote = {
   }[];
 };
 
-export interface IGraphAttrData {
-  legend?: Record<string, any>;
-  rightSplit?: Record<string, any>;
-  topSplit?: Record<string, any>;
-  xAxis?: Record<string, any>;
-  yAxis?: Record<string, any>;
-  y2Axis?: Record<string, any>;
-}
-
 export interface IToolRequest {
   action: string;
   resource: string;
+  dataContext?: string;
   graphID?: string;
   values?: any;
 }

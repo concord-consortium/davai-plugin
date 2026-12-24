@@ -1,5 +1,8 @@
 import { codapInterface } from "@concord-consortium/codap-plugin-api";
-import { getCollectionItemsForAttributePair, getGraphAdornments, getSelectionList, trimDataset } from "./codap-api-utils";
+import {
+  getCollectionItemsForAttributePair, getDatasetSummary, getGraphAdornments, getGraphData, getSelectionList,
+  trimDataset
+} from "./codap-api-utils";
 
 // mock Node.js's structuredClone function
 if (!globalThis.structuredClone) {
@@ -387,5 +390,227 @@ describe("getSelectionList", () => {
 
     const result = await getSelectionList("context1");
     expect(result).toEqual([]);
+  });
+});
+
+// A stand-in for CODAP that answers the requests getDatasetSummary and getGraphData make.
+interface IFakeCodap {
+  dataContext?: any;
+  cases?: Record<string, any[]>;            // collection name -> allCases entries
+  graph?: any;
+  selection?: number[];
+  formulaMatches?: Record<string, number[]>; // formula -> matching case ids
+  fail?: string[];                           // resources answered with success: false
+  reject?: string[];                         // resources whose request rejects
+}
+
+const kCase = (id: number, values: Record<string, unknown>, parent: number | null = null) =>
+  ({ case: { id, parent, values, children: [] }, caseIndex: 0 });
+
+const installFakeCodap = (fake: IFakeCodap) => {
+  const requests: string[] = [];
+  (codapInterface.sendRequest as jest.Mock).mockImplementation(async ({ resource }: { resource: string }) => {
+    requests.push(resource);
+    if (fake.reject?.includes(resource)) throw new Error("request rejected");
+    if (fake.fail?.includes(resource)) return { success: false, values: { error: "failed" } };
+    const dcName = fake.dataContext?.name;
+    if (resource === `dataContext[${dcName}]`) return { success: true, values: fake.dataContext };
+    if (/^dataContext\[[^\]]+\]$/.test(resource)) return { success: false, values: { error: "not found" } };
+    const allCases = resource.match(/\.collection\[(.+)\]\.allCases$/);
+    if (allCases) return { success: true, values: { cases: fake.cases?.[allCases[1]] ?? [] } };
+    if (resource.endsWith(".selectionList")) {
+      return { success: true, values: (fake.selection ?? []).map((caseID) => ({ caseID })) };
+    }
+    const search = resource.match(/\.caseFormulaSearch\[(.+)\]$/);
+    if (search) return { success: true, values: (fake.formulaMatches?.[search[1]] ?? []).map((id) => ({ id })) };
+    if (resource.endsWith(".adornmentList")) return { success: true, values: [] };
+    if (/^component\[\d+\]$/.test(resource)) return { success: true, values: fake.graph };
+    return { success: false, values: { error: `unexpected ${resource}` } };
+  });
+  return requests;
+};
+
+const kMammalsContext = {
+  name: "Mammals",
+  title: "Mammals",
+  setAsideItems: [{ id: 900, values: { Mammal: "Set Aside One", LifeSpan: 999, Diet: "meat" } }],
+  collections: [{
+    name: "Cases",
+    title: "Cases",
+    attrs: [
+      { name: "Mammal", type: null },
+      { name: "LifeSpan", type: null, unit: "years", description: "How long it lives" },
+      { name: "Diet", type: null, _categoryMap: { __order: ["both", "meat", "plants"], meat: "#fff" } },
+      { name: "Hidden", type: null, hidden: true },
+    ],
+  }],
+};
+
+const kMammalCases = [
+  kCase(1, { Mammal: "Elephant", LifeSpan: 70, Diet: "plants", Hidden: 1 }),
+  kCase(2, { Mammal: "Bat", LifeSpan: 19, Diet: "meat", Hidden: 1 }),
+  kCase(3, { Mammal: "Cheetah", LifeSpan: 14, Diet: "meat", Hidden: 1 }),
+  kCase(4, { Mammal: "Chimp", LifeSpan: 40, Diet: "both", Hidden: 1 }),
+  kCase(5, { Mammal: "Mole", LifeSpan: "", Diet: "meat", Hidden: 1 }),
+];
+
+const kDotPlot = {
+  id: 7, dataContext: "Mammals", plotType: "dotPlot", xAttributeName: "LifeSpan", xAttributeType: "numeric",
+  hiddenCases: [], filterFormula: "", displayOnlySelectedCases: false, pointsAreFusedIntoBars: false,
+};
+
+describe("getDatasetSummary", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("builds a summary from the data context and each collection's cases", async () => {
+    const requests = installFakeCodap({ dataContext: kMammalsContext, cases: { Cases: kMammalCases } });
+    const summary = await getDatasetSummary("Mammals");
+    expect(requests).toEqual(["dataContext[Mammals]", "dataContext[Mammals].collection[Cases].allCases"]);
+    expect(summary).toEqual({
+      name: "Mammals",
+      title: "Mammals",
+      collections: [{
+        name: "Cases",
+        caseCount: 5,
+        attributes: [
+          { name: "Mammal", type: "categorical", missing: 0, categoryCount: 5,
+            examples: ["Elephant", "Bat", "Cheetah"] },
+          { name: "LifeSpan", type: "numerical", unit: "years", description: "How long it lives",
+            missing: 1, min: 14, max: 70 },
+          { name: "Diet", type: "categorical", missing: 0, categoryCount: 3,
+            categories: ["both", "meat", "plants"] },
+        ],
+      }],
+    });
+  });
+
+  it("describes only the cases CODAP lists, which leaves out set-aside cases", async () => {
+    installFakeCodap({ dataContext: kMammalsContext, cases: { Cases: kMammalCases.slice(0, 3) } });
+    const summary = await getDatasetSummary("Mammals");
+    expect(summary.collections[0].caseCount).toBe(3);
+    expect(JSON.stringify(summary)).not.toContain("Set Aside One");
+    expect(summary.collections[0].attributes[1].max).toBe(70);
+  });
+
+  it("rejects when the data context does not exist", async () => {
+    installFakeCodap({ dataContext: kMammalsContext });
+    await expect(getDatasetSummary("Nope")).rejects.toThrow("Data context not found: Nope");
+  });
+
+  it("rejects when CODAP answers success:false for a collection's cases", async () => {
+    installFakeCodap({ dataContext: kMammalsContext, cases: { Cases: kMammalCases },
+      fail: ["dataContext[Mammals].collection[Cases].allCases"] });
+    await expect(getDatasetSummary("Mammals")).rejects.toThrow(
+      "CODAP request failed: dataContext[Mammals].collection[Cases].allCases");
+  });
+});
+
+describe("getGraphData", () => {
+  beforeEach(() => jest.clearAllMocks());
+  let errorSpy: jest.SpyInstance;
+  beforeAll(() => { errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined); });
+  afterAll(() => errorSpy.mockRestore());
+
+  const fake = (overrides: Partial<IFakeCodap> = {}): IFakeCodap =>
+    ({ dataContext: kMammalsContext, cases: { Cases: kMammalCases }, graph: kDotPlot, ...overrides });
+
+  it("builds points for a numerical dot plot, reading only the plotted attribute", async () => {
+    installFakeCodap(fake());
+    const data = await getGraphData("7");
+    expect(data).toEqual({
+      graphType: "dotPlot",
+      caseCount: 4,
+      caseWord: "cases",
+      axes: { x: { attribute: "LifeSpan", type: "numerical", unit: "years", missing: 1, min: 14, max: 70 }, y: null },
+      points: [{ x: 14 }, { x: 19 }, { x: 40 }, { x: 70 }],
+      adornments: [],
+    });
+    expect(JSON.stringify(data)).not.toContain("Elephant");
+  });
+
+  it("leaves out cases hidden with Hide Selected Cases", async () => {
+    installFakeCodap(fake({ graph: { ...kDotPlot, hiddenCases: [1, 2] } }));
+    const data: any = await getGraphData("7");
+    expect(data.caseCount).toBe(2);
+    expect(data.points).toEqual([{ x: 14 }, { x: 40 }]);
+    expect(data.axes.x).toMatchObject({ min: 14, max: 40, missing: 1 });
+  });
+
+  it("leaves out cases hidden with Hide Unselected Cases", async () => {
+    installFakeCodap(fake({ graph: { ...kDotPlot, hiddenCases: [2, 3, 4, 5] } }));
+    const data: any = await getGraphData("7");
+    expect(data.caseCount).toBe(1);
+    expect(data.points).toEqual([{ x: 70 }]);
+    expect(data.axes.x.missing).toBe(0);
+  });
+
+  it("hides cases per graph: a graph with nothing hidden counts them all", async () => {
+    installFakeCodap(fake({ graph: { ...kDotPlot, hiddenCases: [] } }));
+    expect(((await getGraphData("7")) as any).caseCount).toBe(4);
+  });
+
+  it("leaves out cases that are not selected when the graph shows only selected cases", async () => {
+    installFakeCodap(fake({ graph: { ...kDotPlot, displayOnlySelectedCases: true }, selection: [3, 4] }));
+    expect(((await getGraphData("7")) as any).points).toEqual([{ x: 14 }, { x: 40 }]);
+  });
+
+  it("leaves out cases the graph's filter formula excludes", async () => {
+    const requests = installFakeCodap(fake({ graph: { ...kDotPlot, filterFormula: "LifeSpan>30" },
+      formulaMatches: { "LifeSpan>30": [1, 4] } }));
+    expect(((await getGraphData("7")) as any).points).toEqual([{ x: 40 }, { x: 70 }]);
+    expect(requests).toContain("dataContext[Mammals].collection[Cases].caseFormulaSearch[LifeSpan>30]");
+  });
+
+  it("applies hidden cases through the hierarchy", async () => {
+    const context = { name: "Mammals", title: "Mammals", collections: [
+      { name: "Diets", title: "Diets", attrs: [{ name: "Diet", type: null }] },
+      { name: "Animals", title: "Animals", attrs: [{ name: "LifeSpan", type: null }] },
+    ] };
+    const cases = {
+      Diets: [kCase(10, { Diet: "meat" }), kCase(11, { Diet: "plants" })],
+      Animals: [
+        kCase(1, { LifeSpan: 5 }, 10), kCase(2, { LifeSpan: 9 }, 10),
+        kCase(3, { LifeSpan: 30 }, 11), kCase(4, { LifeSpan: 70 }, 11),
+      ],
+    };
+    const graph = { ...kDotPlot, yAttributeName: "Diet", hiddenCases: [10, 4] };
+    installFakeCodap({ dataContext: context, cases, graph });
+    const data: any = await getGraphData("7");
+    // Hiding the parent "meat" removes both of its children; hiding child 4 removes only itself.
+    expect(data.graphType).toBe("splitDotPlot");
+    expect(data.caseWord).toBe("animals");
+    expect(data.points).toEqual([{ x: 30, y: "plants" }]);
+  });
+
+  it("passes CODAP's category order through", async () => {
+    installFakeCodap(fake({ graph: { ...kDotPlot, yAttributeName: "Diet" } }));
+    const data: any = await getGraphData("7");
+    expect(data.axes.y.categories.map((c: any) => c.name)).toEqual(["both", "meat", "plants"]);
+  });
+
+  it.each([
+    ["a histogram", { plotType: "histogram" }],
+    ["points fused into bars", { pointsAreFusedIntoBars: true }],
+    ["a legend", { legendAttributeName: "Diet" }],
+    ["a second y attribute", { yAttributeName: "Diet", yAttributeNames: ["Diet", "Mammal"] }],
+  ])("marks %s as a graph with no template", async (_name, overrides) => {
+    installFakeCodap(fake({ graph: { ...kDotPlot, ...overrides } }));
+    expect(((await getGraphData("7")) as any).graphType).toBe("other");
+  });
+
+  it("returns the error object when a request rejects", async () => {
+    installFakeCodap(fake({ reject: ["component[7]"] }));
+    expect(await getGraphData("7")).toEqual({ error: "graph data unavailable" });
+  });
+
+  it("returns the error object when CODAP answers success:false for the cases", async () => {
+    installFakeCodap(fake({ fail: ["dataContext[Mammals].collection[Cases].allCases"] }));
+    expect(await getGraphData("7")).toEqual({ error: "graph data unavailable" });
+  });
+
+  it("returns the error object when the filter formula cannot be applied", async () => {
+    installFakeCodap(fake({ graph: { ...kDotPlot, filterFormula: "bad(" },
+      fail: ["dataContext[Mammals].collection[Cases].caseFormulaSearch[bad(]"] }));
+    expect(await getGraphData("7")).toEqual({ error: "graph data unavailable" });
   });
 });
