@@ -10,10 +10,19 @@ export const AppConfigContext = createContext<AppConfigModelType | undefined>(un
 
 // Resolve ?model / ?effort URL params and validate effort against the (final) model.
 // Applies via the config setters so the settings-saver persists the choice.
-export function applyModelEffortFromUrl(appConfig: any, search: string) {
+// `defaultLlmId` replaces a restored selection that is no longer in llmList: a model saved
+// in an earlier session and since removed has no menu option and no price.
+export function applyModelEffortFromUrl(
+  appConfig: any, search: string, defaultLlmId: string = appConfigJson.llmId
+) {
   const params = new URLSearchParams(search);
   const modelId = params.get("model");
   let modelSwitched = false;
+  if (!findEntryByLlmId(appConfig.llmList, appConfig.llmId) &&
+      findEntryByLlmId(appConfig.llmList, defaultLlmId)) {
+    appConfig.setLlmId(defaultLlmId);
+    modelSwitched = true;
+  }
   if (modelId) {
     const matched = findEntryById(appConfig.llmList, modelId);
     if (matched) {
@@ -22,7 +31,7 @@ export function applyModelEffortFromUrl(appConfig: any, search: string) {
     }
   }
   const entry = findEntryByLlmId(appConfig.llmList, appConfig.llmId);
-  // When ?model switched the model, the stored effort belonged to the previous model, so
+  // When the model was switched here, the stored effort belonged to the previous model, so
   // ignore it — effort resolves to ?effort (if valid) or the new model's default. Otherwise
   // (plain load) validate the restored effort against the current model.
   const current = modelSwitched ? "" : appConfig.effort;

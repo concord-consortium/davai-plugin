@@ -11,7 +11,7 @@
   "playbackSpeed": 1,
   "readAloudEnabled": false,
   "streamResponses": true,
-  "llmId": "{\"id\":\"claude-haiku-4-5\",\"provider\":\"Anthropic\"}",
+  "llmId": "{\"id\":\"claude-haiku-5-5\",\"provider\":\"Anthropic\"}",
   "effort": "",
   "llmList": [
     {
@@ -32,6 +32,11 @@
       "defaultEffort": "none"
     },
     {
+      "id": "gemini-3.8-flash",
+      "provider": "Google",
+      "effortLevels": []
+    },
+    {
       "id": "gemini-3.7-flash",
       "provider": "Google",
       "effortLevels": []
@@ -42,105 +47,45 @@
       "effortLevels": []
     },
     {
-      "id": "gemini-3.5-flash",
-      "provider": "Google",
-      "effortLevels": []
-    },
-    {
-      "id": "gemini-3.1-flash-lite",
-      "provider": "Google",
-      "effortLevels": []
-    },
-    {
       "id": "gemini-3.1-pro-preview",
       "provider": "Google",
       "effortLevels": []
     },
     {
-      "id": "gpt-5.6-sol",
+      "id": "gpt-6.2-sol",
       "provider": "OpenAI",
-      "effortLevels": [
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
+      "effortLevels": ["low", "medium", "high", "xhigh", "max"],
       "defaultEffort": "medium"
     },
     {
-      "id": "gpt-5.6-terra",
+      "id": "gpt-6.1-terra",
       "provider": "OpenAI",
-      "effortLevels": [
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
+      "effortLevels": ["none", "low", "medium", "high", "xhigh", "max"],
       "defaultEffort": "medium"
     },
     {
       "id": "gpt-5.6-luna",
       "provider": "OpenAI",
-      "effortLevels": [
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
+      "effortLevels": ["none", "low", "medium", "high", "xhigh", "max"],
       "defaultEffort": "none"
     },
     {
-      "id": "gpt-5.5",
-      "provider": "OpenAI",
-      "effortLevels": ["none", "low", "medium", "high", "xhigh"],
+      "id": "claude-opus-5-6",
+      "provider": "Anthropic",
+      "effortLevels": ["low", "medium", "high", "xhigh", "max"],
       "defaultEffort": "medium"
     },
     {
-      "id": "gpt-5.4-mini",
-      "provider": "OpenAI",
-      "effortLevels": ["none", "low", "medium", "high", "xhigh"],
-      "defaultEffort": "none"
-    },
-    {
-      "id": "gpt-5.4-nano",
-      "provider": "OpenAI",
-      "effortLevels": ["none", "low", "medium", "high", "xhigh"],
-      "defaultEffort": "none"
-    },
-    {
-      "id": "claude-opus-5",
-      "provider": "Anthropic",
-      "effortLevels": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "defaultEffort": "high"
-    },
-    {
-      "id": "claude-haiku-4-5",
-      "provider": "Anthropic",
-      "effortLevels": []
-    },
-    {
-      "id": "claude-sonnet-5",
+      "id": "claude-sonnet-5-6",
       "provider": "Anthropic",
       "effortLevels": ["low", "medium", "high", "xhigh", "max"],
-      "defaultEffort": "high"
+      "defaultEffort": "medium"
     },
     {
-      "id": "claude-opus-4-8",
+      "id": "claude-haiku-5-5",
       "provider": "Anthropic",
       "effortLevels": ["low", "medium", "high", "xhigh", "max"],
-      "defaultEffort": "high"
+      "defaultEffort": "medium"
     }
   ],
   "sonify": {

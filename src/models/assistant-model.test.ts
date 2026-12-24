@@ -1812,7 +1812,7 @@ describe("handleCancel debug log", () => {
 describe("session usage accumulation", () => {
   it("accumulates usage per model and prices the session (caching-aware)", () => {
     const store = createStore();
-    store.setLlmId(JSON.stringify({ id: "claude-haiku-4-5", provider: "Anthropic" }));
+    store.setLlmId(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
     store.recordUsage({ input_tokens: 10732, output_tokens: 5,
       input_token_details: { cache_read: 0, cache_creation: 10586 } });
     store.recordUsage({ input_tokens: 10744, output_tokens: 8,
@@ -1820,24 +1820,24 @@ describe("session usage accumulation", () => {
 
     const summary = store.sessionCostSummary;
     expect(summary.models).toHaveLength(1);
-    expect(summary.models[0].model).toBe("claude-haiku-4-5");
+    expect(summary.models[0].model).toBe("claude-haiku-5-5");
     expect(summary.models[0].input).toBe(21476);
     expect(summary.models[0].output).toBe(13);
     expect(summary.models[0].cacheRead).toBe(10586);
     expect(summary.models[0].cacheWrite).toBe(10586);
     expect(summary.totals.totalCost).toBeGreaterThan(0);
-    // Caching-aware: far below the naive 21476 tokens x $1/M
-    expect(summary.totals.totalCost!).toBeLessThan(0.0215);
+    // Caching-aware: below the naive 21476 tokens x $0.10/M
+    expect(summary.totals.totalCost!).toBeLessThan(0.00215);
   });
 
   it("keys usage by model when the model changes mid-session", () => {
     const store = createStore();
-    store.setLlmId(JSON.stringify({ id: "claude-haiku-4-5", provider: "Anthropic" }));
+    store.setLlmId(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
     store.recordUsage({ input_tokens: 100, output_tokens: 10 });
     store.setLlmId(JSON.stringify({ id: "gpt-5.6-luna", provider: "OpenAI" }));
     store.recordUsage({ input_tokens: 200, output_tokens: 20 });
     expect(store.sessionCostSummary.models.map((m: any) => m.model).sort())
-      .toEqual(["claude-haiku-4-5", "gpt-5.6-luna"]);
+      .toEqual(["claude-haiku-5-5", "gpt-5.6-luna"]);
   });
 
   it("attributes usage to the request's llmId, not the currently selected model", () => {
@@ -1847,14 +1847,14 @@ describe("session usage accumulation", () => {
     const store = createStore();
     store.setLlmId(JSON.stringify({ id: "gpt-5.6-luna", provider: "OpenAI" }));
     store.recordUsage({ input_tokens: 100, output_tokens: 10 },
-      JSON.stringify({ id: "claude-haiku-4-5", provider: "Anthropic" }));
+      JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
     expect(store.sessionCostSummary.models.map((m: any) => m.model))
-      .toEqual(["claude-haiku-4-5"]);
+      .toEqual(["claude-haiku-5-5"]);
   });
 
   it("reports an n/a session total when any model is unpriced, instead of a partial sum", () => {
     const store = createStore();
-    store.setLlmId(JSON.stringify({ id: "claude-haiku-4-5", provider: "Anthropic" }));
+    store.setLlmId(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
     store.recordUsage({ input_tokens: 100, output_tokens: 10 });
     expect(store.sessionCostSummary.totals.totalCost).toBeGreaterThan(0);
     // Malformed llmId → usage lands under the unpriced "unknown" key.
@@ -1865,7 +1865,7 @@ describe("session usage accumulation", () => {
 
   it("ignores undefined usage and adds a debug entry when recording", () => {
     const store = createStore();
-    store.setLlmId(JSON.stringify({ id: "claude-haiku-4-5", provider: "Anthropic" }));
+    store.setLlmId(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
     store.recordUsage(undefined);
     expect(store.sessionCostSummary.models).toHaveLength(0);
     store.recordUsage({ input_tokens: 50, output_tokens: 5 });
