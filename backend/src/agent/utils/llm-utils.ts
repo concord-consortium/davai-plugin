@@ -63,18 +63,6 @@ export const buildSystemMessage = (provider: string, dataContexts: any, graphs: 
 // models stay on Chat Completions with temperature 0.
 const isOpenAIReasoningModel = (id: string) => /^(gpt-5|o\d)/i.test(id);
 
-// Adaptive-thinking-only Anthropic models removed the sampling parameters entirely —
-// sending temperature, top_p, or top_k returns a 400. That is the Opus 4.7+ line plus
-// every family at generation 5 or later (Opus 5, Sonnet 5, Fable 5, Mythos 5, ...);
-// models that still support extended thinking (Opus 4.6, Sonnet 4.6, Haiku 4.5) still
-// accept temperature, so we set it to 0 only for those. The generation test matches ANY
-// family name (lowercase segments, hyphenated allowed) and multi-digit generations,
-// deliberately broad: omitting temperature from a model that would accept it merely loses
-// determinism, while sending it to one that doesn't fails the whole turn. Digit-led legacy
-// ids (claude-3-5-sonnet-*) can't match the family segment and keep temperature 0.
-const isAnthropicNoSamplingModel = (id: string) =>
-  /^claude-opus-4-(?:[7-9]|\d\d)/.test(id) || /^claude-[a-z]+(?:-[a-z]+)*-(?:[5-9]|\d{2,})/.test(id);
-
 // Anthropic models that accept output_config.effort (Opus 4.5+, Sonnet 4.6+, Sonnet 5;
 // NOT Haiku 4.5, which has no effort parameter).
 const isAnthropicEffortModel = (id: string) => !/^claude-haiku/.test(id);
@@ -120,12 +108,11 @@ export const createModelInstance = async (llm: string, effort?: string) => {
 
   if (provider === "Anthropic") {
     const apiKey = await getAnthropicKey();
-    // @langchain/anthropic 1.x omits top_p/top_k unless explicitly set, and auto-omits all
-    // sampling params for adaptive-only models (Opus 4.7+) — throwing if any are passed. So
-    // set temperature: 0 only for models that accept it; leave it unset for Opus 4.7+.
+    // No sampling parameters for any Claude model. The Anthropic SDK that
+    // @langchain/anthropic 1.6 uses sends API version 2026-10-21, which answers 400 to
+    // temperature, top_p or top_k on every model, older ones included.
     return new ChatAnthropic({
       model: id,
-      ...(isAnthropicNoSamplingModel(id) ? {} : { temperature: 0 }),
       apiKey,
       ...(effort && isAnthropicEffortModel(id) ? { outputConfig: { effort: effort as any } } : {}),
     });
