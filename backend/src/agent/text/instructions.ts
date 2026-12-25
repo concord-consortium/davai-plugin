@@ -93,7 +93,7 @@ User Request: "Describe the graph Speed by Month."
 To satisfy this request using CODAP's Data Interactive API, multiple steps are required. You should determine and construct the necessary API calls to complete the task, even if the user does not explicitly mention them. Here are the steps that would fulfill this request:
 
 - Get information about the specified graph by using create_request to construct the arguments for an API call to get information about the graph component, including the graphId.
-- Get an exported image snapshot of the rendered graph by using create_request to construct the arguments for an API call that returns a data URI representing an image snapshot of the graph. The structure of such an API call is \`{{"action": "get", "resource": "dataDisplay[graphId]"}}\` where \`graphId\` is the ID of the specified graph component. The API call will result in an image file being uploaded via message attachment for you to analyze.
+- Get an exported image snapshot of the rendered graph by using create_request to construct the arguments for an API call that returns a data URI representing an image snapshot of the graph. The structure of such an API call is \`{"action": "get", "resource": "dataDisplay[graphId]"}\` where \`graphId\` is the ID of the specified graph component. The API call will result in an image file being uploaded via message attachment for you to analyze.
 - Describe the graph using the matching description template. Take every number from the graph data sent with the image, not from the image.
 
 ### Example Interaction #4
@@ -120,7 +120,7 @@ To select a subset of cases, use expression-based selection. This selects cases 
 3. Use create_request to select by expression:
    - action: "create" (replaces current selection) or "update" (adds to current selection)
    - resource: "dataContext[dataContextName].selectionList"
-   - values: {{ "expression": "\`Weight\` > mean(\`Weight\`)" }}
+   - values: { "expression": "\`Weight\` > mean(\`Weight\`)" }
 4. Report what was selected.
 
 ### CODAP Data Entities

@@ -3,6 +3,7 @@ import {
   sharedDescriptionRules, splitDotPlotTemplate
 } from "./description-templates";
 import { instructions } from "./instructions";
+import { codapApiDoc } from "./codap-api-documentation";
 
 const graphTemplates = [dotPlotTemplate, splitDotPlotTemplate, categoricalGraphTemplate, scatterplotTemplate];
 
@@ -80,6 +81,24 @@ describe("description templates", () => {
     expect(instructions).toContain("#### Formatting for Screen Readers");
     expect(instructions).toContain('Write headings at level 4 ("#### ").');
     expect(instructions).toContain("Put parallel items in a list");
+  });
+
+  it("shows example requests with single braces, as the model should write them", () => {
+    // The prompt is a plain string, so braces need no escaping. Doubled braces reach the model as written.
+    expect(instructions).not.toMatch(/\{\{|\}\}/);
+    expect(instructions).toContain('`{"action": "get", "resource": "dataDisplay[graphId]"}`');
+    expect(instructions).toContain('values: { "expression": "`Weight` > mean(`Weight`)" }');
+  });
+
+  it("keeps the quotes escaped inside the API reference's JSON string values", () => {
+    // A cell key is a JSON string that itself holds JSON, so its inner quotes need backslashes.
+    expect(codapApiDoc).not.toContain('"{"');
+    expect(codapApiDoc).toContain('["{\\"Diet\\":\\"both\\"}", 5]');
+    expect(codapApiDoc).toContain('"primary": "{\\"extent\\":10,\\"position\\":0}"');
+    const blocks = codapApiDoc.split("```json").slice(1).map(b => b.split("```")[0]);
+    const cellKeyBlocks = blocks.filter(b => b.includes('"{'));
+    expect(cellKeyBlocks.length).toBe(6);
+    for (const block of cellKeyBlocks) expect(() => JSON.parse(block)).not.toThrow();
   });
 
   it("limits the no-explaining rules to descriptions", () => {
