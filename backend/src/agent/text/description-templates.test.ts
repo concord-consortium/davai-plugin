@@ -81,6 +81,8 @@ describe("description templates", () => {
     expect(instructions).toContain("#### Formatting for Screen Readers");
     expect(instructions).toContain('Write headings at level 4 ("#### ").');
     expect(instructions).toContain("Put parallel items in a list");
+    expect(instructions).toContain("Write a short response as plain sentences, with no heading and no list.");
+    expect(instructions).toContain("Never put a single heading at the top of a response as a title.");
   });
 
   it("shows example requests with single braces, as the model should write them", () => {
