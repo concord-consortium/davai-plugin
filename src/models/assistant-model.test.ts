@@ -1926,7 +1926,7 @@ describe("data computed for descriptions", () => {
     expect(getGraphData).toHaveBeenCalledWith("7");
     expect(output[1]).toEqual({ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } });
     expect(output[2]).toEqual({ type: "text",
-      text: `Take every number in your description from this data, not from the image. ${JSON.stringify(graphData)}` });
+      text: `Take every number you give from this data, not from the image. ${JSON.stringify(graphData)}` });
   });
 
   it("sends the error object, not null, when graph data is unavailable", async () => {

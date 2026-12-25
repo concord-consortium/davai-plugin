@@ -359,9 +359,9 @@ export const AssistantModel = types
             const graphData = yield getGraphData(graphID);
             self.addDbgMsg("Graph data generated", formatJsonMessage(graphData));
             return [
-              { type: "text", text: "Describe this image of the graph for the user."},
+              { type: "text", text: "This is the image of the graph."},
               { type: "image_url", image_url: { url: res.values.exportDataUri } },
-              { type: "text", text: `Take every number in your description from this data, not from the image. ${JSON.stringify(graphData)}`}
+              { type: "text", text: `Take every number you give from this data, not from the image. ${JSON.stringify(graphData)}`}
             ];
           } else {
             return JSON.stringify(res);

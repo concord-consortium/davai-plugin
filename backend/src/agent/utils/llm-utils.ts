@@ -79,6 +79,9 @@ const isAnthropicEffortModel = (id: string) => !/^claude-haiku-[1-4](?:-|$)/.tes
 // Setting thinking explicitly also matters on its own: @langchain/anthropic otherwise
 // assumes thinking is disabled and refuses the xhigh and max effort levels.
 const isAnthropicSignedThinkingModel = (id: string) => /^claude-[a-z]+(?:-[a-z]+)*-(?:[5-9]|\d{2,})(?:-|$)/.test(id);
+// Thinking counts against the output limit, so the limit has to cover both the thinking and
+// the reply. The library's default left no room for a reply after a long think.
+const kAnthropicMaxOutputTokens = 16000;
 const kThinkingBindingBeta = "thinking-binding-controls-2026-08-01";
 const kDropMismatchedThinking = {
   type: "adaptive",
@@ -132,6 +135,7 @@ export const createModelInstance = async (llm: string, effort?: string) => {
     return new ChatAnthropic({
       model: id,
       apiKey,
+      maxTokens: kAnthropicMaxOutputTokens,
       ...(effort && isAnthropicEffortModel(id) ? { outputConfig: { effort: effort as any } } : {}),
       ...(isAnthropicSignedThinkingModel(id) ? {
         thinking: kDropMismatchedThinking as any,

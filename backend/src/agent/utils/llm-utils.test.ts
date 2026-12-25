@@ -158,6 +158,14 @@ describe("createModelInstance", () => {
     expect(callArgs.invocationKwargs).toBeUndefined();
   });
 
+  it("gives Anthropic models room to think and still answer", async () => {
+    // Thinking counts against the output limit. At the library's default limit a turn that
+    // needs a lot of thinking used it all up and came back with no text.
+    await createModelInstance(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
+    const args = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
+    expect(args.maxTokens).toBe(16000);
+  });
+
   // Each thinking block these models return is signed against the system prompt it was made
   // under, and DAVAI's system prompt carries the current datasets and graphs, which change
   // between turns. Without drop_block the second turn of a conversation fails with a 400.

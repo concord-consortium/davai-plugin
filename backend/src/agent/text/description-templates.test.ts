@@ -2,6 +2,7 @@ import {
   categoricalGraphTemplate, datasetTemplate, descriptionGuidance, dotPlotTemplate, scatterplotTemplate,
   sharedDescriptionRules, splitDotPlotTemplate
 } from "./description-templates";
+import { instructions } from "./instructions";
 
 const graphTemplates = [dotPlotTemplate, splitDotPlotTemplate, categoricalGraphTemplate, scatterplotTemplate];
 
@@ -64,6 +65,28 @@ describe("description templates", () => {
     expect(sharedDescriptionRules).not.toContain("asks you to make a graph, or to describe a graph");
     expect(sharedDescriptionRules).toContain(
       "When you make a graph without being asked to describe it, say in one sentence what you made");
+  });
+
+  it("answers when the student asks what a term means or whether the data has a shape", () => {
+    expect(sharedDescriptionRules).toContain("#### When the student asks a question");
+    expect(sharedDescriptionRules).toContain("They don't limit how you answer a question the student asks.");
+    expect(sharedDescriptionRules).toContain("explain it");
+    expect(sharedDescriptionRules).toContain("help them decide for themselves");
+    expect(sharedDescriptionRules).toContain("Don't answer only with values and \"it's up to you.\"");
+  });
+
+  it("asks for level 4 headings so replies nest under the speaker heading", () => {
+    expect(sharedDescriptionRules).toContain('level 4 Markdown headings ("#### ")');
+    expect(instructions).toContain("#### Formatting for Screen Readers");
+    expect(instructions).toContain('Write headings at level 4 ("#### ").');
+    expect(instructions).toContain("Put parallel items in a list");
+  });
+
+  it("limits the no-explaining rules to descriptions", () => {
+    expect(scatterplotTemplate).not.toContain("Saying what it means for the data is not.");
+    expect(scatterplotTemplate).toContain("If the student asks what it means, explain it.");
+    expect(scatterplotTemplate).toContain(
+      "In a description, don't judge how well the line fits or whether a straight line is the right model.");
   });
 
   it("chooses the template from the graph data's graphType", () => {
