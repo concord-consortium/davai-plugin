@@ -101,6 +101,42 @@ describe("errored", () => {
   });
 });
 
+describe("time to first token", () => {
+  const debug = (event: string, content = "{}") => e("Debug Log", event, content);
+  const firstToken = (entries: ReturnType<typeof e>[], timedOut = false) =>
+    turnFromEntries("scripted", "x", entries, timedOut).firstTokenMs;
+  // The plugin's order for a streamed message, with the times of a real step 15.
+  const narration = [
+    e("DAVAI", "", "I'll try a log transform."), debug("Begin response time", "2.71 s"),
+    debug("Response from server"), debug("Completed response time", "3.16 s"), debug("Tool output generated")
+  ];
+  const answer = [
+    e("DAVAI", "", "It still curves."), debug("Begin response time", "26.82 s"),
+    debug("Response to tool output from server"), debug("Completed response time", "28.60 s")
+  ];
+
+  it("is the final answer's, not that of what DAVAI wrote before a tool call", () => {
+    expect(firstToken([...narration, ...answer])).toBe(26820);
+  });
+
+  it("is the only reply's when there is one, streamed or not", () => {
+    expect(firstToken(answer)).toBe(26820);
+    expect(firstToken([
+      debug("Tool output generated"), debug("Begin response time", "5.00 s"),
+      debug("Completed response time", "5.00 s"), e("DAVAI", "", "Done.")
+    ])).toBe(5000);
+  });
+
+  it("is unknown when no final answer came", () => {
+    const failure = [debug("Failed to handle message submit"), e("DAVAI", "", kErrorReply)];
+    expect(firstToken([...narration, ...failure])).toBeNull();
+    expect(firstToken([...narration, ...answer.slice(0, 2), ...failure])).toBeNull();
+    expect(firstToken(narration)).toBeNull();
+    // What was streaming when time ran out may have been another message before a tool call.
+    expect(firstToken([...answer.slice(0, 2), e("DAVAI", "", "I've cancelled processing your message.")], true)).toBeNull();
+  });
+});
+
 it("says whether the backend answered", () => {
   const answered = (...entries: ReturnType<typeof e>[]) =>
     turnFromEntries("scripted", "x", [...entries, e("DAVAI", "", kErrorReply)], false).backendAnswered;

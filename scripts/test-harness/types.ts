@@ -17,7 +17,8 @@ export interface ToolCall {
 }
 export interface TurnRecord {
   kind: TurnKind; prompt: string; reply: string;
-  firstTokenMs: number | null; completedMs: number | null;
+  firstTokenMs: number | null;                       // to the first word of the final answer, after any tool calls
+  completedMs: number | null;
   costUsd: number | null; inputTokens: number; outputTokens: number;
   toolCalls: ToolCall[]; codapRequests: any[]; codapResponses: any[];
   datasetSummary: string | null; graphData: string[];

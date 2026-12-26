@@ -82,7 +82,7 @@ If you tag before promoting, the released frontend talks to an older backend. Se
 
 ## Test harness
 
-The harness in [`scripts/test-harness`](scripts/test-harness) measures how DAVAI behaves, so that models and versions of its instructions can be compared. It sends a fixed 15-step conversation to DAVAI in CODAP, several times over, and records cost, time to first token, steps completed and a quality score from a judge model. The last step is exploratory: it is recorded, but counts toward none of these.
+The harness in [`scripts/test-harness`](scripts/test-harness) measures how DAVAI behaves, so that models and versions of its instructions can be compared. It sends a fixed 15-step conversation to DAVAI in CODAP, several times over, and records cost, time to first token, steps completed and a quality score from a judge model. The last step is exploratory: it is recorded, but counts toward none of these. Time to first token runs from sending the question to the first word of DAVAI's final answer, after any CODAP work.
 
 ```bash
 npm run test:harness -- [--model <id>] [--effort <level>] [--plugin <url>] [--runs 1-5] [--headless]

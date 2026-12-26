@@ -56,11 +56,22 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
 
   const completed = contents("Completed response time");
 
+  // Only these mean the turn itself died. DAVAI is told about a failed tool call and can go on, and
+  // a lost tool output ends up as a failed submit too.
+  const errored = messages[messages.length - 1] === kErrorReply || contents("Failed to handle message submit").length > 0;
+
+  // The plugin times every message, and the final answer is the one after the last tool output. A turn
+  // that failed has none: what it was writing may have been a message before another tool call.
+  const lastOutput = entries.map(entry => entry.debugEvent).lastIndexOf("Tool output generated");
+  const finalBegin = errored || timedOut
+    ? undefined
+    : entries.slice(lastOutput + 1).find(entry => entry.debugEvent === "Begin response time")?.content;
+
   return {
     kind,
     prompt,
     reply: messages.join("\n\n"),
-    firstTokenMs: elapsed(contents("Begin response time")[0]),
+    firstTokenMs: elapsed(finalBegin),
     completedMs: elapsed(completed[completed.length - 1]),
     costUsd: priced ? total("estCost") : null,
     inputTokens: total("input_tokens"),
@@ -70,9 +81,7 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     codapResponses: contents("Response from CODAP").map(parseOrKeep),
     datasetSummary: contents("Dataset summary generated")[0] ?? null,
     graphData: contents("Graph data generated"),
-    // Only these mean the turn itself died. DAVAI is told about a failed tool call and can go on, and
-    // a lost tool output ends up as a failed submit too.
-    errored: messages[messages.length - 1] === kErrorReply || contents("Failed to handle message submit").length > 0,
+    errored,
     backendAnswered: usages.length > 0 || contents("Begin response time").length > 0,
     timedOut
   };
