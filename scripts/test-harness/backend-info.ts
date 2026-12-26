@@ -6,11 +6,13 @@ export interface DeployedImage { imageTag: string; commit: string; }
 
 const kStatusScript = path.resolve(__dirname, "../../infra/status.sh");
 const kStatusTimeoutMs = 30_000;
+// The released page: release.yml copies a version's index-top.html here, so it has no /version/ in its path.
+const kReleasedPagePath = /^\/davai-plugin(\/(index\.html)?)?$/;
 
 /** Mirrors the choice of backend in src/utils/agentcore-config.ts. */
 export function backendForPlugin(pluginUrl: string): Backend {
   const { pathname } = new URL(pluginUrl);
-  if (pathname.includes("/version/")) return "production";
+  if (pathname.includes("/version/") || kReleasedPagePath.test(pathname)) return "production";
   if (pathname.includes("/branch/main/")) return "production DEFAULT";
   return "staging";
 }

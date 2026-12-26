@@ -13,3 +13,11 @@ it("reads the image tag and commit for an endpoint", () => {
   expect(parseStatusOutput(text, "production")).toBeNull();
   expect(parseStatusOutput("AccessDenied", "DEFAULT")).toBeNull();
 });
+
+it("treats the released top-level page as production", () => {
+  expect(backendForPlugin("https://codap.concord.org/davai-plugin/index.html")).toBe("production");
+  expect(backendForPlugin("https://codap.concord.org/davai-plugin/")).toBe("production");
+  expect(backendForPlugin("https://codap.concord.org/davai-plugin")).toBe("production");
+  expect(backendForPlugin("https://codap.concord.org/davai-plugin/branch/x/index.html")).toBe("staging");
+  expect(backendForPlugin("http://localhost:8080/index.html")).toBe("staging");
+});
