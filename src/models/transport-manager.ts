@@ -63,6 +63,8 @@ export class TransportManager {
   loopStartCueScheduleId: number | null = null;
   // True from pressing play at the beginning until the transport reports it has started.
   startPending = false;
+  // True while a paused transport is being moved to a new position, which pauses it again.
+  repositioning = false;
 
   scheduledEventDisposers: (() => void)[] = [];
   transportEventScheduler: ITransportEventScheduler | null = null;
@@ -179,9 +181,11 @@ export class TransportManager {
     // We detect this here rather than via a transport.schedule() callback because
     // transport.schedule() can fire multiple times near the end boundary, queuing
     // duplicate cues. The pause listener fires exactly once.
-    if (this.isEnded) {
+    // A pause that only repositions a paused transport is not the sonification ending.
+    if (this.isEnded && !this.repositioning) {
       playCue("end");
     }
+    this.repositioning = false;
   }
 
   updateState(eventTime: number) {
@@ -400,6 +404,7 @@ export class TransportManager {
       // scheduleTransportEvents, which cancels any cue still playing.
       playCue("start");
       this.startPending = true;
+      this.repositioning = false;
 
       // Restart from the beginning, using the second argument of 0
       // The start is put a little bit in the future, which helps Tone.js keep its
@@ -485,6 +490,7 @@ export class TransportManager {
       // Internally, when paused, the "seconds =" approach changes the position by
       // calling setTicksAtTime. The time it uses is from its own call to `now()`.
       // This can be a little bit later than our nowTime above, so it might cause a glitch.
+      this.repositioning = true;
       Tone.getTransport().start(nowTime, newPosition);
       Tone.getTransport().pause(nowTime);
     }
@@ -507,6 +513,7 @@ export class TransportManager {
    */
   reset() {
     this.startPending = false;
+    this.repositioning = false;
     Tone.getTransport().stop();
     Tone.getTransport().cancel();
 

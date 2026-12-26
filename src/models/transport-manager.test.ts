@@ -179,6 +179,37 @@ describe("TransportManager cues", () => {
     expect(cuesPlayed()).toEqual([]);
   });
 
+  it("does not say end when the speed changes after a finished sonification", () => {
+    manager.playPause();
+    transportBecomes("started", 0);
+    transportBecomes("paused", manager.duration);
+    (playCue as jest.Mock).mockClear();
+
+    // Changing the speed while paused restarts the transport at the matching position
+    // and pauses it again at once, which is not the sonification reaching its end.
+    manager.setSpeed(2);
+    transportBecomes("started", manager.duration);
+    transportBecomes("paused", manager.duration);
+
+    expect(cuesPlayed()).toEqual([]);
+  });
+
+  it("still says end on the next full play after a speed change", () => {
+    manager.playPause();
+    transportBecomes("started", 0);
+    transportBecomes("paused", manager.duration);
+    manager.setSpeed(2);
+    transportBecomes("started", manager.duration);
+    transportBecomes("paused", manager.duration);
+
+    manager.playPause();
+    transportBecomes("started", 0);
+    (playCue as jest.Mock).mockClear();
+    transportBecomes("paused", manager.duration);
+
+    expect(cuesPlayed()).toEqual(["end"]);
+  });
+
   it("does not say start when the speed changes during playback", () => {
     manager.playPause();
     transportBecomes("started", 1);
