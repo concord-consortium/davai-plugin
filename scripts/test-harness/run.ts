@@ -108,7 +108,7 @@ async function main(argv: string[]): Promise<number> {
       }
     });
     if (!runs.length) {
-      log(`None of the ${count(args.runs, "run")} finished, so there are no results`);
+      log(`No run finished (0 of ${args.runs}), so there are no results`);
       return 1;
     }
 
