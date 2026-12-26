@@ -1,0 +1,188 @@
+import { summarizeExecution, summarizeRun } from "./stats";
+import { steps } from "./steps";
+import {
+  kCellLimit, runRows, runsHeader, summaryHeader, summaryRow, transcriptColumns, transcriptFirstColumn
+} from "./sheet-rows";
+import { ExecutionMeta, ExecutionResult, StepResult, TurnKind, TurnRecord } from "./types";
+
+const meta: ExecutionMeta = {
+  id: "20261226-135732-claude-haiku-5-5", startedAt: new Date(2026, 11, 26, 13, 7).toISOString(),
+  model: "claude-haiku-5-5", effort: "medium", pluginUrl: "http://localhost:8080/", backend: "staging",
+  imageTag: "20261225-cc0f22e", instructionsSource: "deployed commit", instructionsHash: "189517db",
+  judgeModel: "claude-opus-5-6", rubricVersion: 1, checksVersion: 2
+};
+
+const turn = (kind: TurnKind, overrides: Partial<TurnRecord> = {}): TurnRecord => ({
+  kind, prompt: "p", reply: "r", firstTokenMs: 1234, completedMs: 2000, costUsd: 0.001, inputTokens: 100,
+  outputTokens: 10, toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [],
+  errored: false, timedOut: false, ...overrides
+});
+
+const step = (number: number, overrides: Partial<StepResult> = {}): StepResult => {
+  const scored = number <= 14;
+  return {
+    step: number, text: steps[number - 1].text, turns: [turn("scripted")], stockReplyUsed: false,
+    completed: scored ? true : null, quality: scored ? 4.25 : null, judge: null,
+    judgeReason: scored ? "Does what was asked." : "", judgeFailed: false, ...overrides
+  };
+};
+
+const execution = (changes: Record<number, Partial<StepResult>> = {}, runs = 1): ExecutionResult =>
+  summarizeExecution(meta, Array.from({ length: runs }, (_, run) =>
+    summarizeRun(run + 1, steps.map(({ step: number }) => step(number, changes[number])))), 3);
+
+const cellOf = (header: string[], row: unknown[], name: string) => {
+  expect(header).toContain(name);
+  return row[header.indexOf(name)];
+};
+const summaryCell = (result: ExecutionResult, name: string) => cellOf(summaryHeader, summaryRow(result), name);
+const runCell = (result: ExecutionResult, name: string) => cellOf(runsHeader, runRows(result)[0], name);
+const transcriptCell = (result: ExecutionResult, label: string) =>
+  transcriptColumns(result)[0][transcriptFirstColumn().indexOf(label)];
+
+const replyLabel = (number: number) => `${number}. ${steps[number - 1].text}`;
+const scoreLabel = (number: number) => `${number}. score`;
+const perStepNames = (from: number, to: number, names: string[]) =>
+  Array.from({ length: to - from + 1 }, (_, i) => names.map(name => `S${from + i} ${name}`)).flat();
+
+describe("headers", () => {
+  it("puts the summary columns in the decided order", () => {
+    expect(summaryHeader).toEqual([
+      "Execution", "Date", "Model", "Effort", "Plugin", "Backend", "Image tag", "Instructions source",
+      "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Mean cost ($)",
+      "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
+      "Steps completed (of 14)", "Quality (1-5)", "Stock replies",
+      ...perStepNames(1, 14, ["quality", "lowest", "completed (of runs)"])
+    ]);
+  });
+
+  it("puts the run columns in the decided order", () => {
+    expect(runsHeader).toEqual([
+      "Execution", "Run", "Model", "Cost ($)", "Input tokens", "Output tokens", "Mean time to first token (s)",
+      "Median time to first token (s)", "Steps without timing", "Steps completed (of 14)", "Quality (1-5)",
+      "Stock replies", ...perStepNames(1, 14, ["completed", "quality"]), ...perStepNames(1, 15, ["first token (s)"])
+    ]);
+  });
+
+  it("labels two transcript rows per step", () => {
+    const labels = transcriptFirstColumn();
+    expect(labels.slice(0, 6)).toEqual(
+      ["Execution", "Run", "Model", "Date", "1. Describe the dataset", "1. score"]);
+    expect(labels).toHaveLength(4 + steps.length * 2);
+    expect(labels.slice(-2)).toEqual([replyLabel(15), "15. score"]);
+  });
+});
+
+describe("rows", () => {
+  it("agree in length with their headers", () => {
+    const result = execution({}, 2);
+    expect(summaryRow(result)).toHaveLength(summaryHeader.length);
+    expect(runRows(result)).toHaveLength(2);
+    runRows(result).forEach(row => expect(row).toHaveLength(runsHeader.length));
+    expect(transcriptColumns(result)).toHaveLength(2);
+    transcriptColumns(result).forEach(column => expect(column).toHaveLength(transcriptFirstColumn().length));
+  });
+
+  it("identify the execution", () => {
+    const result = execution();
+    expect(summaryRow(result).slice(0, 13)).toEqual([
+      "20261226-135732-claude-haiku-5-5", "2026-12-26 13:07", "claude-haiku-5-5", "medium", "http://localhost:8080/",
+      "staging", "20261225-cc0f22e", "deployed commit", "189517db", "claude-opus-5-6", 1, 2, 1
+    ]);
+    expect(runRows(result)[0].slice(0, 3)).toEqual([meta.id, 1, meta.model]);
+    expect(transcriptColumns(result)[0].slice(0, 4)).toEqual([meta.id, 1, meta.model, "2026-12-26 13:07"]);
+  });
+
+  it("round times to 2 places, cost to 4 and means to 2", () => {
+    const result = execution({ 1: { quality: 5 } });
+    expect(summaryCell(result, "Mean cost ($)")).toBe(0.015);
+    expect(summaryCell(result, "Mean time to first token (s)")).toBe(1.23);
+    expect(summaryCell(result, "Median time to first token (s)")).toBe(1.23);
+    expect(summaryCell(result, "Quality (1-5)")).toBe(4.3);
+    expect(summaryCell(result, "Steps completed (of 14)")).toBe(14);
+    expect(runCell(result, "Cost ($)")).toBe(0.015);
+    expect(runCell(result, "Quality (1-5)")).toBe(4.3);
+    expect(runCell(result, "Input tokens")).toBe(1500);
+    expect(runCell(result, "S15 first token (s)")).toBe(1.23);
+  });
+
+  it("report each scored step", () => {
+    const result = execution({ 2: { completed: false, quality: null } }, 2);
+    expect(summaryCell(result, "S1 quality")).toBe(4.25);
+    expect(summaryCell(result, "S1 lowest")).toBe(4.25);
+    expect(summaryCell(result, "S1 completed (of runs)")).toBe(2);
+    expect(summaryCell(result, "S2 quality")).toBe("");
+    expect(summaryCell(result, "S2 lowest")).toBe("");
+    expect(summaryCell(result, "S2 completed (of runs)")).toBe(0);
+    expect(runCell(result, "S1 completed")).toBe("yes");
+    expect(runCell(result, "S2 completed")).toBe("no");
+    expect(runCell(result, "S2 quality")).toBe("");
+  });
+
+  it("show unpriced for a cost that is unknown", () => {
+    const result = execution({ 3: { turns: [turn("scripted", { costUsd: null })] } });
+    expect(summaryCell(result, "Mean cost ($)")).toBe("unpriced");
+    expect(runCell(result, "Cost ($)")).toBe("unpriced");
+  });
+
+  it("leave a missing first-token time empty", () => {
+    const result = execution({ 3: { turns: [turn("scripted", { firstTokenMs: null })] } });
+    expect(runCell(result, "S3 first token (s)")).toBe("");
+    expect(runCell(result, "Steps without timing")).toBe(1);
+  });
+
+  it("leave the measurements empty when no run finished", () => {
+    const result = execution({}, 0);
+    const row = summaryRow(result);
+    expect(row).toHaveLength(summaryHeader.length);
+    expect(row.slice(0, 12).every(cell => cell !== "")).toBe(true);
+    expect(summaryCell(result, "Runs")).toBe(0);
+    expect(row.slice(13).every(cell => cell === "")).toBe(true);
+    expect(runRows(result)).toEqual([]);
+    expect(transcriptColumns(result)).toEqual([]);
+  });
+});
+
+describe("transcript cells", () => {
+  it("hold the reply and its score", () => {
+    const result = execution();
+    expect(transcriptCell(result, replyLabel(1))).toBe("r");
+    expect(transcriptCell(result, scoreLabel(1))).toBe("completed: yes | quality: 4.25 | Does what was asked.");
+  });
+
+  it("put the stock reply between the two replies", () => {
+    const result = execution({ 4: {
+      stockReplyUsed: true,
+      turns: [turn("scripted", { reply: "Which graph?" }), turn("stock", { reply: "Added both." })]
+    } });
+    expect(transcriptCell(result, replyLabel(4)))
+      .toBe("Which graph?\n\n[Harness: Use your best judgment and go ahead.]\n\nAdded both.");
+  });
+
+  it("hold the whole exchange for step 15, which is not scored", () => {
+    const result = execution({ 15: { turns: [
+      turn("scripted", { prompt: "Can you help me find a curve that fits better?", reply: "Which kind?" }),
+      turn("followup", { prompt: "A power curve", reply: "Here it is." })
+    ] } });
+    expect(transcriptCell(result, replyLabel(15))).toBe(
+      "[Student: Can you help me find a curve that fits better?]\nWhich kind?\n\n[Student: A power curve]\nHere it is.");
+    expect(transcriptCell(result, scoreLabel(15))).toBe("not scored");
+  });
+
+  it("cut a reply that is too long for a cell", () => {
+    const result = execution({ 1: { turns: [turn("scripted", { reply: "x".repeat(60000) })] } });
+    const cell = String(transcriptCell(result, replyLabel(1)));
+    expect(cell.length).toBeLessThanOrEqual(kCellLimit + 40);
+    expect(cell.endsWith("\n[cut: 60000 characters]")).toBe(true);
+  });
+
+  it.each(["=SUM(A1:A2)", "+1", "-1 is the slope", "@here"])("keep %s from being read as a formula", reply => {
+    const result = execution({ 1: { turns: [turn("scripted", { reply })] } });
+    expect(transcriptCell(result, replyLabel(1))).toBe(`'${reply}`);
+  });
+
+  it("say when the judge failed, once", () => {
+    const result = execution({ 5: { quality: null, judgeFailed: true, judgeReason: "judge failed: refused" } });
+    expect(transcriptCell(result, scoreLabel(5))).toBe("completed: yes | quality: none | judge failed: refused");
+  });
+});

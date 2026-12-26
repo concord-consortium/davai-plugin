@@ -1,0 +1,111 @@
+// Lays a test execution out as the rows and columns of the results spreadsheet's Summary, Runs and
+// Transcripts tabs. Cells hold values only, never formulas.
+import { kStockReply, steps } from "./steps";
+import { ExecutionResult, RunResult, StepResult } from "./types";
+
+export type Cell = string | number;
+/** Just under the 50,000 characters Google Sheets allows in a cell. */
+export const kCellLimit = 49000;
+
+const scoredSteps = steps.filter(step => step.scored);
+
+export const summaryHeader: string[] = [
+  "Execution", "Date", "Model", "Effort", "Plugin", "Backend", "Image tag", "Instructions source",
+  "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Mean cost ($)",
+  "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
+  `Steps completed (of ${scoredSteps.length})`, "Quality (1-5)", "Stock replies",
+  ...scoredSteps.flatMap(({ step }) => [`S${step} quality`, `S${step} lowest`, `S${step} completed (of runs)`])
+];
+
+export const runsHeader: string[] = [
+  "Execution", "Run", "Model", "Cost ($)", "Input tokens", "Output tokens", "Mean time to first token (s)",
+  "Median time to first token (s)", "Steps without timing", `Steps completed (of ${scoredSteps.length})`,
+  "Quality (1-5)", "Stock replies",
+  ...scoredSteps.flatMap(({ step }) => [`S${step} completed`, `S${step} quality`]),
+  ...steps.map(({ step }) => `S${step} first token (s)`)
+];
+
+const rounded = (value: number | null | undefined, places = 2): Cell =>
+  value === null || value === undefined ? "" : Number(value.toFixed(places));
+const seconds = (ms: number | null | undefined) => rounded(ms === null || ms === undefined ? null : ms / 1000);
+const cost = (usd: number | null): Cell => usd === null ? "unpriced" : rounded(usd, 4);
+const yesNo = (completed: boolean | null | undefined) =>
+  completed === null || completed === undefined ? "" : completed ? "yes" : "no";
+
+// Sheets reads a cell that starts with one of these as a formula.
+const notFormula = (cell: Cell): Cell => typeof cell === "string" && /^[=+\-@]/.test(cell) ? `'${cell}` : cell;
+
+const date = (iso: string) => {
+  const when = new Date(iso);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ` +
+    `${two(when.getHours())}:${two(when.getMinutes())}`;
+};
+
+export function summaryRow(result: ExecutionResult): Cell[] {
+  const { meta, runs, perStep } = result;
+  const identity = [
+    meta.id, date(meta.startedAt), meta.model, meta.effort, meta.pluginUrl, meta.backend, meta.imageTag,
+    meta.instructionsSource, meta.instructionsHash, meta.judgeModel, meta.rubricVersion, meta.checksVersion
+  ];
+  const measurements = [
+    cost(result.meanCostUsd), seconds(result.meanFirstTokenMs), seconds(result.medianFirstTokenMs),
+    result.stepsWithoutTiming, rounded(result.stepsCompleted), rounded(result.quality), result.stockReplies,
+    ...scoredSteps.flatMap(({ step }) => {
+      const found = perStep.find(entry => entry.step === step);
+      return [rounded(found?.meanQuality), rounded(found?.lowestQuality), found?.runsCompleted ?? ""];
+    })
+  ];
+  // With no finished run there is nothing to measure, and a zero would read as a measurement.
+  return [...identity, runs.length, ...(runs.length ? measurements : measurements.map(() => ""))].map(notFormula);
+}
+
+const stepOf = (run: RunResult, number: number) => run.steps.find(step => step.step === number);
+
+export function runRows(result: ExecutionResult): Cell[][] {
+  const { meta } = result;
+  return result.runs.map(run => [
+    meta.id, run.run, meta.model, cost(run.costUsd), run.inputTokens, run.outputTokens,
+    seconds(run.meanFirstTokenMs), seconds(run.medianFirstTokenMs), run.stepsWithoutTiming, run.stepsCompleted,
+    rounded(run.quality), run.stockReplies,
+    ...scoredSteps.flatMap(({ step }) => {
+      const found = stepOf(run, step);
+      return [yesNo(found?.completed), rounded(found?.quality)];
+    }),
+    ...steps.map(({ step }) => seconds(stepOf(run, step)?.turns.find(turn => turn.kind === "scripted")?.firstTokenMs))
+  ].map(notFormula));
+}
+
+export function transcriptFirstColumn(): string[] {
+  return ["Execution", "Run", "Model", "Date",
+    ...steps.flatMap(({ step, text }) => [`${step}. ${text}`, `${step}. score`])];
+}
+
+const cut = (text: string) =>
+  text.length > kCellLimit ? `${text.slice(0, kCellLimit)}\n[cut: ${text.length} characters]` : text;
+
+function replyText(result: StepResult, scored: boolean): string {
+  // The unscored step is a whole exchange, so the student's side of it is shown too.
+  if (!scored) return result.turns.map(({ prompt, reply }) => `[Student: ${prompt}]\n${reply}`).join("\n\n");
+  const between = result.stockReplyUsed ? `\n\n[Harness: ${kStockReply}]\n\n` : "\n\n";
+  return result.turns.map(turn => turn.reply).join(between);
+}
+
+function scoreText(result: StepResult, scored: boolean): string {
+  if (!scored) return "not scored";
+  const { completed, quality, judgeReason, judgeFailed } = result;
+  // The judge's own failure reason already says that it failed.
+  const reason = judgeFailed ? `judge failed: ${judgeReason.replace(/^judge failed: /, "")}` : judgeReason;
+  return `completed: ${yesNo(completed)} | quality: ${quality ?? "none"} | ${reason}`;
+}
+
+export function transcriptColumns(result: ExecutionResult): Cell[][] {
+  const { meta } = result;
+  return result.runs.map(run => [
+    meta.id, run.run, meta.model, date(meta.startedAt),
+    ...steps.flatMap(({ step, scored }) => {
+      const found = stepOf(run, step);
+      return found ? [cut(replyText(found, scored)), cut(scoreText(found, scored))] : ["", ""];
+    })
+  ].map(notFormula));
+}
