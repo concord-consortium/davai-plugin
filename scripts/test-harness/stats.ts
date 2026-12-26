@@ -1,0 +1,78 @@
+import { ExecutionMeta, ExecutionResult, RunResult, StepResult, TranscriptEntry, TurnRecord } from "./types";
+
+// Steps after this one are explored rather than scored for completion or quality.
+const kLastScoredStep = 14;
+
+export function mean(values: number[]): number | null {
+  return values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
+}
+
+export function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+const known = (values: (number | null)[]) => values.filter((value): value is number => value !== null);
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+// A total or mean that would silently leave out an unpriced item is unknown instead.
+const allKnown = (values: (number | null)[]) => values.includes(null) ? null : known(values);
+
+const scriptedTurns = (steps: StepResult[]) =>
+  steps.flatMap(step => step.turns.filter(turn => turn.kind === "scripted"));
+
+const timing = (turns: TurnRecord[]) => {
+  const times = known(turns.map(turn => turn.firstTokenMs));
+  return { meanFirstTokenMs: mean(times), medianFirstTokenMs: median(times) };
+};
+
+export function summarizeRun(run: number, steps: StepResult[], transcript: TranscriptEntry[] = []): RunResult {
+  // Follow-up turns vary from run to run, so they are left out to keep runs comparable.
+  const counted = steps.flatMap(step => step.turns.filter(turn => turn.kind !== "followup"));
+  const costs = allKnown(counted.map(turn => turn.costUsd));
+  const scripted = scriptedTurns(steps);
+  const scored = steps.filter(step => step.step <= kLastScoredStep);
+
+  return {
+    run,
+    steps,
+    costUsd: costs && sum(costs),
+    inputTokens: sum(counted.map(turn => turn.inputTokens)),
+    outputTokens: sum(counted.map(turn => turn.outputTokens)),
+    ...timing(scripted),
+    stepsWithoutTiming: scripted.filter(turn => turn.firstTokenMs === null).length,
+    stepsCompleted: scored.filter(step => step.completed).length,
+    quality: mean(known(scored.map(step => step.quality))),
+    stockReplies: steps.filter(step => step.stockReplyUsed).length,
+    transcript
+  };
+}
+
+export function summarizeExecution(meta: ExecutionMeta, runs: RunResult[], runsRequested: number): ExecutionResult {
+  const costs = allKnown(runs.map(run => run.costUsd));
+  const allSteps = runs.flatMap(run => run.steps);
+  const stepNumbers = [...new Set(allSteps.map(step => step.step))].sort((a, b) => a - b);
+
+  return {
+    meta,
+    runs,
+    runsRequested,
+    meanCostUsd: costs && mean(costs),
+    ...timing(scriptedTurns(allSteps)),
+    stepsWithoutTiming: sum(runs.map(run => run.stepsWithoutTiming)),
+    stepsCompleted: mean(runs.map(run => run.stepsCompleted)) ?? 0,
+    quality: mean(known(runs.map(run => run.quality))),
+    stockReplies: sum(runs.map(run => run.stockReplies)),
+    perStep: stepNumbers.map(number => {
+      const results = allSteps.filter(step => step.step === number);
+      const qualities = known(results.map(step => step.quality));
+      return {
+        step: number,
+        meanQuality: mean(qualities),
+        lowestQuality: qualities.length ? Math.min(...qualities) : null,
+        runsCompleted: results.filter(step => step.completed).length
+      };
+    })
+  };
+}

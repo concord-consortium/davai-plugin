@@ -1,0 +1,52 @@
+import { formatElapsedTime } from "../../src/utils/utils";
+import { kErrorReply, parseElapsed, turnFromEntries } from "./transcript";
+
+const e = (speaker: string, debugEvent: string, content: string) => ({ timestamp: "t", speaker, debugEvent, content });
+
+it("parses what formatElapsedTime writes", () => {
+  for (const ms of [0, 90, 5090, 61230]) expect(parseElapsed(formatElapsedTime(ms))).toBe(Math.round(ms / 10) * 10);
+  expect(parseElapsed("soon")).toBeNull();
+});
+
+it("builds a turn from a tool-using exchange", () => {
+  const turn = turnFromEntries("scripted", "describe this graph", [
+    e("Debug Log", "Token usage", JSON.stringify({ input_tokens: 100, output_tokens: 10, estCost: 0.001 })),
+    e("Debug Log", "Response from server", JSON.stringify({ status: "requires_action", type: "create_request", request: { action: "get", resource: "dataDisplay[7]" } })),
+    e("Debug Log", "Request sent to CODAP", JSON.stringify({ action: "get", resource: "dataDisplay[7]" })),
+    e("Debug Log", "Graph data generated", "{\"graphType\":\"dotPlot\"}"),
+    e("Debug Log", "Begin response time", "5.09 s"),
+    e("DAVAI", "", "#### Overview\n\nThis is a dot plot."),
+    e("Debug Log", "Token usage", JSON.stringify({ input_tokens: 200, output_tokens: 50, estCost: 0.002 })),
+    e("Debug Log", "Completed response time", "7.50 s"),
+  ], false);
+  expect(turn).toMatchObject({ reply: "#### Overview\n\nThis is a dot plot.", firstTokenMs: 5090, completedMs: 7500,
+    inputTokens: 300, outputTokens: 60, errored: false, timedOut: false, graphData: ["{\"graphType\":\"dotPlot\"}"] });
+  expect(turn.costUsd).toBeCloseTo(0.003);
+  expect(turn.toolCalls).toEqual([{ type: "create_request", request: { action: "get", resource: "dataDisplay[7]" } }]);
+});
+
+it("marks a failed turn and leaves its timing empty", () => {
+  const turn = turnFromEntries("scripted", "x", [
+    e("Debug Log", "Failed to handle message submit", "{}"), e("DAVAI", "", kErrorReply)], false);
+  expect(turn).toMatchObject({ errored: true, firstTokenMs: null, completedMs: null });
+});
+
+it("reports cost as unknown when a call has no price", () => {
+  const turn = turnFromEntries("scripted", "x", [
+    e("Debug Log", "Token usage", JSON.stringify({ input_tokens: 5, output_tokens: 1 })), e("DAVAI", "", "ok")], false);
+  expect(turn.costUsd).toBeNull();
+  expect(turn.inputTokens).toBe(5);
+});
+
+it("reads tool calls made after a tool output, CODAP requests, the dataset summary and tool failures", () => {
+  const request = { action: "get", resource: "dataContextList" };
+  const turn = turnFromEntries("followup", "x", [
+    e("Debug Log", "Response to tool output from server", JSON.stringify({ status: "requires_action", type: "get_dataset_summary", request: { dataContext: "Mammals" } })),
+    e("Debug Log", "Request sent to CODAP", JSON.stringify(request)),
+    e("Debug Log", "Dataset summary generated", "{\"cases\":27}"),
+    e("Debug Log", "Failed to handle tool call", "{}"),
+    e("DAVAI", "", "Recovered.")], true);
+  expect(turn).toMatchObject({ kind: "followup", prompt: "x", reply: "Recovered.", errored: true, timedOut: true,
+    datasetSummary: "{\"cases\":27}", codapRequests: [request],
+    toolCalls: [{ type: "get_dataset_summary", request: { dataContext: "Mammals" } }] });
+});
