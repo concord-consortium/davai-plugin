@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
-import { askedInsteadOfActing, evidenceFromTurns, judgeStep, readApiKey, studentFollowup } from "./judge";
+import {
+  askedInsteadOfActing, evidenceFromTurns, judgeStep, kRubricVersion, readApiKey, studentFollowup
+} from "./judge";
 import { steps } from "./steps";
 import { JudgeAnswers, TurnKind, TurnRecord } from "./types";
 
@@ -56,6 +58,53 @@ describe("judge", () => {
 
     await judgeStep(client, steps[4], [sent], "S");
     expect(sections(client.calls[1].user).before).toBe("none");
+  });
+
+  describe("what DAVAI did", () => {
+    const didSection = async (turns: TurnRecord[]) => {
+      const client = fake({ ok: true, value: { ...answers({}), reason: "ok" } });
+      await judgeStep(client, steps[10], turns, "S");
+      const { user, system } = client.calls[0];
+      return { did: user.split("<what_davai_did>\n")[1]?.split("\n</what_davai_did>")[0], system };
+    };
+
+    it("lists each turn's tool calls with their requests and outcomes", async () => {
+      const ready = "The graph \"7\" is ready to be sonified.";
+      const asked = { ...turn("sonify the lifespan graph", "Which one?"), toolCalls: [
+        { type: "create_request", request: { action: "get", resource: "componentList" }, output: "{\"success\":true}" },
+        { type: "get_dataset_summary", request: { dataContext: "Mammals" }, output: null }
+      ] };
+      const acted = { ...turn("Go ahead.", "It's ready.", "stock"), toolCalls: [
+        { type: "sonify_graph", request: { graphID: 7 }, output: ready }
+      ] };
+      expect((await didSection([asked, acted, turn("x", "y", "stock")])).did).toBe([
+        "Turn 1",
+        "Tool call: create_request {\"action\":\"get\",\"resource\":\"componentList\"}",
+        "Outcome: {\"success\":true}",
+        "Tool call: get_dataset_summary {\"dataContext\":\"Mammals\"}",
+        "Outcome: none, the turn ended first",
+        "",
+        "Turn 2",
+        "Tool call: sonify_graph {\"graphID\":7}",
+        `Outcome: ${ready}`,
+        "",
+        "Turn 3",
+        "No tool calls"
+      ].join("\n"));
+    });
+
+    it("cuts a long outcome like the other data", async () => {
+      const long = { ...turn("x", "y"), toolCalls: [
+        { type: "create_request", request: {}, output: "z".repeat(20001) }
+      ] };
+      expect((await didSection([long])).did).toContain(`Outcome: ${"z".repeat(20000)} …[cut]`);
+    });
+
+    it("is what the judge is told to go by", async () => {
+      const { system } = await didSection([turn("x", "y")]);
+      expect(system).toMatch(/rightThing from what_davai_did.*not from DAVAI's own account/);
+      expect(kRubricVersion).toBe(2);
+    });
   });
 
   it("tells the judge what the cut marker means", async () => {
