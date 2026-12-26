@@ -21,9 +21,9 @@ type ReadSource = (file: string) => string | null;
 const git = (repoRoot: string, ...args: string[]) =>
   execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 
-const hasCommit = (repoRoot: string, commit: string) => {
+const hasInstructions = (repoRoot: string, commit: string) => {
   try {
-    git(repoRoot, "cat-file", "-e", `${commit}^{commit}`);
+    git(repoRoot, "cat-file", "-e", `${commit}:${kInstructionsFile}`);
     return true;
   } catch {
     return false;
@@ -68,9 +68,9 @@ const hashOf = ({ behavior, sharedRules, templates }: InstructionSet) => {
   return createHash("sha256").update(text).digest("hex").slice(0, 8);
 };
 
-/** Loads the instructions as of `commit`, or from the working tree if that commit is not available. */
+/** Loads the instructions as of `commit`, or from the working tree if that commit or its instructions are missing. */
 export async function loadInstructions(commit: string | null, repoRoot: string): Promise<LoadedInstructions> {
-  const deployed = commit !== null && hasCommit(repoRoot, commit);
+  const deployed = commit !== null && hasInstructions(repoRoot, commit);
   const set = readSet(deployed
     ? readAtCommit(repoRoot, commit)
     : file => readFileSync(path.join(repoRoot, file), "utf8"));

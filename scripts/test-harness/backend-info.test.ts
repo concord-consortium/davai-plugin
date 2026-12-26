@@ -14,6 +14,17 @@ it("reads the image tag and commit for an endpoint", () => {
   expect(parseStatusOutput("AccessDenied", "DEFAULT")).toBeNull();
 });
 
+it.each([
+  ["20261225-cc0f22e", "cc0f22e"],
+  ["20261225-cc0f22e-2", "cc0f22e"],
+  ["20261225-1234567-2", "1234567"],
+  ["cc0f22e", "cc0f22e"],
+  ["20261225-local", null]
+])("finds the commit in the image tag %s", (imageTag, commit) => {
+  const line = `    DEFAULT     v25   READY    davai-agentcore-backend:${imageTag} (version created x)`;
+  expect(parseStatusOutput(line, "DEFAULT")).toEqual({ imageTag, commit });
+});
+
 it("treats the released top-level page as production", () => {
   expect(backendForPlugin("https://codap.concord.org/davai-plugin/index.html")).toBe("production");
   expect(backendForPlugin("https://codap.concord.org/davai-plugin/")).toBe("production");

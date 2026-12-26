@@ -39,26 +39,39 @@ it("loads the files as they were at a commit", async () => {
   expect(loaded.source).toBe("deployed commit");
 });
 
-it("reads the commit rather than the working tree, with empty templates if the commit has none", async () => {
+describe("a commit in another repository", () => {
   const repo = mkdtempSync(path.join(tmpdir(), "harness-instructions-"));
   const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
   const file = path.join(repo, "backend/src/agent/text/instructions.ts");
-  try {
+  const commitAll = () => {
+    git("add", ".");
+    git("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "x");
+  };
+  const instructionsOnly = (behavior: string): InstructionSet => ({
+    behavior,
+    sharedRules: "",
+    templates: { dataset: "", dotPlot: "", splitDotPlot: "", categorical: "", scatterPlot: "" }
+  });
+
+  beforeAll(() => {
+    git("init", "-b", "main");
+    writeFileSync(path.join(repo, "README"), "before the instructions\n");
+    commitAll();
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, "export const instructions = `committed`;\n");
-    git("init", "-b", "main");
-    git("add", ".");
-    git("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "one");
+    commitAll();
     writeFileSync(file, "export const instructions = `edited`;\n");
+    writeFileSync(path.join(path.dirname(file), "description-templates.ts"), "export const datasetTemplate = `T`;\n");
+  });
+  afterAll(() => rmSync(repo, { recursive: true, force: true }));
 
-    const loaded = await loadInstructions("HEAD", repo);
-    expect(loaded.source).toBe("deployed commit");
-    expect(loaded.set).toEqual({
-      behavior: "committed",
-      sharedRules: "",
-      templates: { dataset: "", dotPlot: "", splitDotPlot: "", categorical: "", scatterPlot: "" }
-    });
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
+  it("is read rather than the working tree, with empty templates if it has none", async () => {
+    expect(await loadInstructions("HEAD", repo))
+      .toMatchObject({ source: "deployed commit", set: instructionsOnly("committed") });
+  });
+
+  it("falls back to the working tree when it has no instructions file", async () => {
+    expect(await loadInstructions("HEAD~1", repo))
+      .toMatchObject({ source: "working tree", set: { behavior: "edited", templates: { dataset: "T" } } });
+  });
 });

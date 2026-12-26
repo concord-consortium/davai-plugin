@@ -29,6 +29,7 @@
     "test:coverage:cypress:open": "cypress open --env coverage=true",
     "test:full": "npm-run-all test test:cypress",
     "test:harness": "tsx scripts/test-harness/run.ts",
+    "typecheck:harness": "tsc --noEmit -p scripts/test-harness",
     "strings:pull": "node bin/pull-strings.js --prefix=DG.plugin --out=./src/strings.json",
     "sync:assistant-settings": "node --loader ts-node/esm \"./ai-assistant-settings/scripts/sync-settings.mts\""
   },

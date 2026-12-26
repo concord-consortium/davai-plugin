@@ -2,7 +2,7 @@ import { spawn } from "child_process";
 import path from "path";
 
 export type Backend = "staging" | "production DEFAULT" | "production";
-export interface DeployedImage { imageTag: string; commit: string; }
+export interface DeployedImage { imageTag: string; commit: string | null; }
 
 const kStatusScript = path.resolve(__dirname, "../../infra/status.sh");
 const kStatusTimeoutMs = 30_000;
@@ -17,12 +17,16 @@ export function backendForPlugin(pluginUrl: string): Backend {
   return "staging";
 }
 
+// Tags are a date, a commit, and sometimes a suffix: 20261225-cc0f22e-2. The date is made of hex digits too.
+const commitIn = (imageTag: string): string | null =>
+  /(?:^|-)([0-9a-f]{7,40})(?=-|$)/.exec(imageTag.replace(/^\d{8}-/, ""))?.[1] ?? null;
+
 /** Reads one endpoint's image from the output of infra/status.sh. */
 export function parseStatusOutput(text: string, endpoint: string): DeployedImage | null {
   const match = new RegExp(`^\\s*${endpoint}\\s+v\\d+\\s+\\S+\\s+[^\\s:]+:(\\S+)`, "m").exec(text);
   if (!match) return null;
   const imageTag = match[1];
-  return { imageTag, commit: imageTag.slice(imageTag.lastIndexOf("-") + 1) };
+  return { imageTag, commit: commitIn(imageTag) };
 }
 
 // Resolves with null rather than rejecting, so a missing AWS sign-in never stops a run.
