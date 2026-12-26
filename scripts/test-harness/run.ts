@@ -1,0 +1,138 @@
+// Runs the test conversation against DAVAI in a browser and writes the results to a folder.
+//   npm run test:harness -- [--model <id>] [--effort <level>] [--plugin <url>] [--runs 1-5] [--headless]
+import { mkdirSync, writeFileSync } from "fs";
+import path from "path";
+import { parseArgs as parseFlags } from "util";
+import { backendForPlugin, readImageTag } from "./backend-info";
+import { openBrowserSession } from "./browser-session";
+import { ensureDevServer, kDevServerUrl } from "./dev-server";
+import { loadInstructions } from "./instructions";
+import { createAnthropicClient, kJudgeModel, kRubricVersion, readApiKey } from "./judge";
+import { runAll } from "./run-loop";
+import { summarizeExecution } from "./stats";
+import { kChecksVersion, steps } from "./steps";
+import { ExecutionResult } from "./types";
+
+const kRepoRoot = path.resolve(__dirname, "../..");
+const kResultsDir = path.join(kRepoRoot, "test-harness-results");
+const kTurnTimeoutMs = 120_000;
+const kMaxRuns = 5;
+
+export interface HarnessArgs { model: string; effort: string | null; plugin: string; runs: number; headed: boolean; }
+
+export function parseArgs(argv: string[]): HarnessArgs {
+  const { values } = parseFlags({
+    args: argv,
+    options: {
+      model: { type: "string" },
+      effort: { type: "string" },
+      plugin: { type: "string" },
+      runs: { type: "string" },
+      headless: { type: "boolean" }
+    }
+  });
+  const { model = "claude-haiku-5-5", effort = null, plugin = kDevServerUrl, headless = false } = values;
+  const runs = Number(values.runs ?? 3);
+  if (!Number.isInteger(runs) || runs < 1 || runs > kMaxRuns) {
+    throw new Error(`--runs must be a whole number from 1 to ${kMaxRuns}`);
+  }
+  if (!URL.canParse(plugin)) throw new Error("--plugin must be a full URL");
+  return { model, effort, plugin, runs, headed: !headless };
+}
+
+export function folderName(date: Date, model: string): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(two).join("");
+  const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join("");
+  return `${day}-${time}-${model.replace(/[^\w.-]/g, "-")}`;
+}
+
+const seconds = (ms: number | null) => ms === null ? "unknown" : `${(ms / 1000).toFixed(2)} s`;
+const count = (n: number, noun: string, plural = `${noun}s`) => `${n} ${n === 1 ? noun : plural}`;
+
+export function summaryLines(result: ExecutionResult): string[] {
+  const { meta, runs, runsRequested, meanCostUsd, quality, stepsWithoutTiming } = result;
+  const ungraded = runs.flatMap(run => run.steps).filter(step => step.judgeFailed).length;
+  return [
+    `Based on ${runs.length} of ${count(runsRequested, "run")}`,
+    `Mean cost per run: ${meanCostUsd === null ? "unpriced" : `$${meanCostUsd.toFixed(4)}`}`,
+    `Mean time to first token: ${seconds(result.meanFirstTokenMs)}`,
+    `Median time to first token: ${seconds(result.medianFirstTokenMs)}`,
+    `Steps completed: ${result.stepsCompleted.toFixed(1)} of ${steps.filter(step => step.scored).length}`,
+    `Quality: ${quality === null ? "unknown" : `${quality.toFixed(2)} of 5`}`,
+    ...(stepsWithoutTiming
+      ? [`Left out of the timing: ${count(stepsWithoutTiming, "reply", "replies")} had no time to first token`]
+      : []),
+    ...(ungraded ? [`Left out of the quality: ${count(ungraded, "step")} could not be graded`] : []),
+    ...(meta.instructionsSource === "working tree"
+      ? ["Warning: the judge graded against the instructions in the local working tree, not the deployed ones"]
+      : [])
+  ];
+}
+
+function writeResults(result: ExecutionResult): string {
+  const folder = path.join(kResultsDir, result.meta.id);
+  const write = (name: string, data: unknown) =>
+    writeFileSync(path.join(folder, name), JSON.stringify(data, null, 2));
+  mkdirSync(folder, { recursive: true });
+  write("results.json", { ...result, runs: result.runs.map(run => ({ ...run, transcript: [] })) });
+  result.runs.forEach(run => write(`transcript-run${run.run}.json`, run.transcript));
+  return folder;
+}
+
+const log = (line: string) => process.stdout.write(`${line}\n`);
+
+/** Returns the exit code. */
+async function main(argv: string[]): Promise<number> {
+  const args = parseArgs(argv);
+  const client = createAnthropicClient(readApiKey(kRepoRoot));
+  const backend = backendForPlugin(args.plugin);
+  const image = await readImageTag(backend);
+  const instructions = await loadInstructions(image?.commit ?? null, kRepoRoot);
+  log(`Testing ${args.model} on ${backend}, image ${image?.imageTag ?? "unknown"}`);
+
+  const started = new Date();
+  let effort = args.effort ?? "default";
+  const isLocal = new URL(args.plugin).origin === new URL(kDevServerUrl).origin;
+  const stopServer = isLocal ? await ensureDevServer(log) : async () => undefined;
+  try {
+    const runs = await runAll(args.runs, {
+      client, log, instructions: instructions.set,
+      openSession: async () => {
+        const session = await openBrowserSession({
+          pluginUrl: args.plugin, model: args.model, effort: args.effort, headed: args.headed,
+          turnTimeoutMs: kTurnTimeoutMs
+        });
+        effort = session.effort ?? effort;
+        return session;
+      }
+    });
+    if (!runs.length) {
+      log(`None of the ${count(args.runs, "run")} finished, so there are no results`);
+      return 1;
+    }
+
+    const result = summarizeExecution({
+      id: folderName(started, args.model), startedAt: started.toISOString(), model: args.model, effort,
+      pluginUrl: args.plugin, backend, imageTag: image?.imageTag ?? "unknown",
+      instructionsSource: instructions.source, instructionsHash: instructions.hash,
+      judgeModel: kJudgeModel, rubricVersion: kRubricVersion, checksVersion: kChecksVersion
+    }, runs, args.runs);
+    const folder = writeResults(result);
+    summaryLines(result).forEach(log);
+    log(`Results: ${folder}`);
+    return 0;
+  } finally {
+    await stopServer();
+  }
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then(
+    code => { process.exitCode = code; },
+    error => {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    }
+  );
+}

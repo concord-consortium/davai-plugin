@@ -1,0 +1,181 @@
+// Opens CODAP with the plugin in a real browser and talks to the plugin through window.davaiTest
+// (src/utils/test-hook.ts). Error messages here are fixed text: a browser or WebSocket error can
+// carry a signed URL, and these messages reach the terminal.
+import { Browser, chromium, Frame, JSHandle, Page } from "playwright";
+import { DavaiSession, SessionLostError, TimeoutError, TranscriptEntry } from "./types";
+
+const kSharedDocument = "https://cfm-shared.concord.org/2XDhib0WK1TAELpjpb1b/file.json";
+const kLoadTimeoutMs = 60_000;
+const kIdleTimeoutMs = 15_000;
+const kRequestTimeoutMs = 30_000;
+
+export function sessionUrl(pluginUrl: string, model: string, effort: string | null): string {
+  const plugin = new URL(pluginUrl);
+  plugin.searchParams.set("mode", "development");
+  plugin.searchParams.set("model", model);
+  if (effort !== null) plugin.searchParams.set("effort", effort);
+  const codap = plugin.host === "localhost:8080"
+    ? `${plugin.origin}/app/`
+    : "https://codap.concord.org/app/index.html";
+  return `${codap}?di=${encodeURIComponent(plugin.href)}#shared=${encodeURIComponent(kSharedDocument)}`;
+}
+
+/** The local dev server serves CODAP and the plugin at one origin, so the path has to match too. */
+export function isPluginFrame(frameUrl: string, pluginUrl: string): boolean {
+  if (!URL.canParse(frameUrl)) return false;
+  const frame = new URL(frameUrl);
+  const plugin = new URL(pluginUrl);
+  return frame.origin === plugin.origin && frame.pathname === plugin.pathname;
+}
+
+type HookMethod = "send" | "whenIdle" | "messages" | "codapRequest";
+
+/** What a session needs from the page. `call` rejects with SessionLostError when the page is gone. */
+export interface PluginLink {
+  call(method: HookMethod, arg?: unknown): Promise<unknown>;
+  cancel(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface SessionLimits { turnTimeoutMs: number; idleTimeoutMs: number; requestTimeoutMs: number; }
+
+async function within<T>(ms: number, work: Promise<T>, onTimeout: () => Error): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(onTimeout()), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const lostConnection = ({ debugEvent, content }: TranscriptEntry) =>
+  debugEvent === "Failed to handle message submit" && /WebSocket|socket not open/i.test(content);
+
+export function createSession(link: PluginLink, limits: SessionLimits): DavaiSession {
+  const request = (method: HookMethod, arg?: unknown) => within(
+    limits.requestTimeoutMs, link.call(method, arg), () => new SessionLostError(`The page did not answer (${method})`));
+  const messages = async () => await request("messages") as TranscriptEntry[];
+
+  return {
+    messages,
+    codapRequest: codapRequest => request("codapRequest", codapRequest),
+    close: () => link.close(),
+
+    async send(text) {
+      const start = (await messages()).length;
+      let timeout: TimeoutError | undefined;
+      try {
+        await within(limits.turnTimeoutMs, link.call("send", text),
+          () => new TimeoutError("DAVAI did not finish its turn in time"));
+      } catch (error) {
+        if (!(error instanceof TimeoutError)) throw error;
+        timeout = error;
+        // Left running, this turn would answer into the next one.
+        await link.cancel();
+        await within(limits.idleTimeoutMs, link.call("whenIdle"),
+          () => new SessionLostError("DAVAI was still busy after a turn was cancelled"));
+      }
+      if ((await messages()).slice(start).some(lostConnection)) {
+        throw new SessionLostError("The connection to the backend was lost");
+      }
+      if (timeout) throw timeout;
+    }
+  };
+}
+
+// Waits for the hook, and returns the frame it is in.
+async function findPlugin(page: Page, pluginUrl: string, lost: () => string | null): Promise<Frame> {
+  const deadline = Date.now() + kLoadTimeoutMs;
+  let frame: Frame | undefined;
+  while (Date.now() < deadline) {
+    const reason = lost();
+    if (reason) throw new SessionLostError(reason);
+    frame = page.frames().find(candidate => isPluginFrame(candidate.url(), pluginUrl));
+    // A frame that is still loading can go away under the question; it is asked again.
+    if (frame && await frame.evaluate(() => !!(window as any).davaiTest).catch(() => false)) return frame;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  if (!frame) throw new SessionLostError("CODAP did not load the plugin");
+  throw new Error("The plugin build has no test hook: it predates window.davaiTest or is not in development mode");
+}
+
+// The value selected in one of the development options' menus, or null if it cannot be read.
+const menuValue = (frame: Frame, id: string): Promise<string | null> =>
+  frame.locator(`#${id}`).inputValue({ timeout: 5000 }).catch(() => null);
+
+async function checkModel(frame: Frame, model: string) {
+  const selected = await menuValue(frame, "llm-select");
+  // The plugin ignores a model it does not know, and the results would carry the wrong name.
+  if (selected && JSON.parse(selected).id !== model) {
+    throw new Error(`The plugin does not offer the model ${model}`);
+  }
+}
+
+function pluginLink(
+  browser: Browser, frame: Frame, hook: JSHandle, lost: () => string | null
+): PluginLink {
+  return {
+    async call(method, arg) {
+      let outcome: { ok: boolean; value?: unknown; name?: string };
+      try {
+        // The handle is tied to this load of the plugin, so a reload is noticed too.
+        outcome = await hook.evaluate(async (davaiTest: any, [name, argument]) => {
+          try {
+            return { ok: true, value: await davaiTest[name](argument) };
+          } catch (error: any) {
+            return { ok: false, name: String(error?.name ?? "Error") };
+          }
+        }, [method, arg] as [HookMethod, any]);
+      } catch {
+        throw new SessionLostError(lost() ?? "The plugin's page went away");
+      }
+      if (!outcome.ok) throw new Error(`The plugin's ${method} failed (${outcome.name})`);
+      return outcome.value;
+    },
+    // The button is there only while DAVAI is busy, so not finding it is fine.
+    cancel: () => frame.getByLabel("Cancel processing").click({ timeout: 2000 }).catch(() => undefined),
+    close: () => browser.close()
+  };
+}
+
+export interface BrowserSession extends DavaiSession {
+  effort: string | null;   // the thinking level DAVAI is running at, or null if it cannot be read
+}
+
+export async function openBrowserSession(options: {
+  pluginUrl: string; model: string; effort: string | null; headed: boolean; turnTimeoutMs: number;
+}): Promise<BrowserSession> {
+  const { pluginUrl, model, effort, headed, turnTimeoutMs } = options;
+  const browser = await chromium.launch({ headless: !headed }).catch(() => {
+    throw new Error("Could not start Chromium; `npx playwright install chromium` may be needed");
+  });
+
+  let lostReason: string | null = null;
+  const lost = () => lostReason;
+  // Playwright's own errors quote the page's URL and mean that the page did not load.
+  const orLost = <T>(work: Promise<T>) => work.catch((): never => {
+    throw new SessionLostError(lost() ?? "The page did not load");
+  });
+  try {
+    const page = await orLost(browser.newPage({ viewport: { width: 1440, height: 900 } }));
+    page.on("crash", () => lostReason ??= "The page crashed");
+    page.on("close", () => lostReason ??= "The page was closed");
+
+    const url = sessionUrl(pluginUrl, model, effort);
+    await orLost(page.goto(url, { waitUntil: "commit", timeout: kLoadTimeoutMs }));
+    const frame = await findPlugin(page, pluginUrl, lost);
+    const hook = await orLost(frame.evaluateHandle(() => (window as any).davaiTest));
+    const link = pluginLink(browser, frame, hook, lost);
+    await within(kLoadTimeoutMs, link.call("whenIdle"), () => new SessionLostError("DAVAI did not become idle"));
+    await checkModel(frame, model);
+
+    const limits = { turnTimeoutMs, idleTimeoutMs: kIdleTimeoutMs, requestTimeoutMs: kRequestTimeoutMs };
+    return { ...createSession(link, limits), effort: await menuValue(frame, "effort-select") || null };
+  } catch (error) {
+    await browser.close().catch(() => undefined);
+    throw error;
+  }
+}
