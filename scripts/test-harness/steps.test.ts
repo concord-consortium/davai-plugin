@@ -120,6 +120,7 @@ describe("step 1", () => {
     expect(namedBy(`${reply.replace("mammal,", "")} It covers 27 mammals.`)).toBe(false);
     expect(namedBy(`${reply.replace("order,", "")} In order to see more, ask.`)).toBe(false);
     expect(namedBy(`${reply.replace("order,", "")} **Order**: the group.`)).toBe(true);
+    expect(namedBy(`${reply.replace("order,", "")} _Order_: the group.`)).toBe(true);
   });
 });
 

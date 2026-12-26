@@ -72,7 +72,7 @@ const answered = ({ turns }: StepEvidence) =>
 // Whole words only, so "mammals" does not name Mammal. "In order to" does not name Order either.
 const isNamedIn = (reply: string, attribute: string) => {
   const word = lower(attribute).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![a-z0-9_])${word}(?![a-z0-9_])`).test(reply.replace(/\bin order (to|that|for)\b/g, ""));
+  return new RegExp(`(?<![a-z0-9])${word}(?![a-z0-9])`).test(reply.replace(/\bin order (to|that|for)\b/g, ""));
 };
 
 const namedEveryAttribute = ({ turns, first }: StepEvidence) => {
