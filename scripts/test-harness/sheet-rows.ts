@@ -109,3 +109,21 @@ export function transcriptColumns(result: ExecutionResult): Cell[][] {
     })
   ].map(notFormula));
 }
+
+/** The three tables as whole rows, headers and labels included, for upload as files. */
+export function sheetTables(result: ExecutionResult): Record<"summary" | "runs" | "transcripts", Cell[][]> {
+  const columns = transcriptColumns(result);
+  return {
+    summary: [summaryHeader, summaryRow(result)],
+    runs: [runsHeader, ...runRows(result)],
+    transcripts: transcriptFirstColumn().map((label, row) => [label, ...columns.map(column => column[row])])
+  };
+}
+
+const csvField = (cell: Cell) => {
+  const text = String(cell);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, "\"\"")}"` : text;
+};
+
+/** RFC 4180. */
+export const toCsv = (rows: Cell[][]) => rows.map(row => `${row.map(csvField).join(",")}\r\n`).join("");

@@ -1,7 +1,8 @@
 import { summarizeExecution, summarizeRun } from "./stats";
 import { steps } from "./steps";
 import {
-  kCellLimit, runRows, runsHeader, summaryHeader, summaryRow, transcriptColumns, transcriptFirstColumn
+  kCellLimit, runRows, runsHeader, sheetTables, summaryHeader, summaryRow, toCsv, transcriptColumns,
+  transcriptFirstColumn
 } from "./sheet-rows";
 import { ExecutionMeta, ExecutionResult, StepResult, TurnKind, TurnRecord } from "./types";
 
@@ -184,5 +185,55 @@ describe("transcript cells", () => {
   it("say when the judge failed, once", () => {
     const result = execution({ 5: { quality: null, judgeFailed: true, judgeReason: "judge failed: refused" } });
     expect(transcriptCell(result, scoreLabel(5))).toBe("completed: yes | quality: none | judge failed: refused");
+  });
+});
+
+// A minimal RFC 4180 reader, so that the writing is checked by reading it back.
+const parseCsv = (text: string) => {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  const field = /("(?:[^"]|"")*"|[^",\r\n]*)(,|\r\n)/y;
+  let match: RegExpExecArray | null;
+  while (field.lastIndex < text.length) {
+    match = field.exec(text);
+    if (!match) throw new Error("not CSV");
+    const [, value, end] = match;
+    row.push(value.startsWith("\"") ? value.slice(1, -1).replace(/""/g, "\"") : value);
+    if (end === "\r\n") {
+      rows.push(row);
+      row = [];
+    }
+  }
+  return rows;
+};
+
+describe("CSV files", () => {
+  it("keep commas, quotes and line breaks inside a cell", () => {
+    const rows = [["a,b", "say \"hi\"", "one\ntwo\r\nthree", "cr\rhere", "plain", "", 1.5]];
+    const text = toCsv(rows);
+    expect(parseCsv(text)).toEqual([rows[0].map(String)]);
+    expect(text.endsWith("1.5\r\n")).toBe(true);
+    expect(text.startsWith("\"a,b\",\"say \"\"hi\"\"\",")).toBe(true);
+  });
+
+  it("put the header above the summary row and the run rows", () => {
+    const result = execution({}, 2);
+    const { summary, runs } = sheetTables(result);
+    expect(summary).toEqual([summaryHeader, summaryRow(result)]);
+    expect(runs).toEqual([runsHeader, ...runRows(result)]);
+  });
+
+  it("lay the transcripts out as a row per label and a column per run", () => {
+    const result = execution({}, 2);
+    const { transcripts } = sheetTables(result);
+    expect(transcripts.map(row => row[0])).toEqual(transcriptFirstColumn());
+    transcripts.forEach(row => expect(row).toHaveLength(3));
+    expect(transcripts.map(row => row[2])).toEqual(transcriptColumns(result)[1]);
+  });
+
+  it("hold only the labels and headers when no run finished", () => {
+    const { runs, transcripts } = sheetTables(execution({}, 0));
+    expect(runs).toEqual([runsHeader]);
+    expect(transcripts).toEqual(transcriptFirstColumn().map(label => [label]));
   });
 });
