@@ -51,8 +51,7 @@ const seconds = (ms: number | null) => ms === null ? "unknown" : `${(ms / 1000).
 const count = (n: number, noun: string, plural = `${noun}s`) => `${n} ${n === 1 ? noun : plural}`;
 
 export function summaryLines(result: ExecutionResult): string[] {
-  const { meta, runs, runsRequested, meanCostUsd, quality, stepsWithoutTiming } = result;
-  const ungraded = runs.flatMap(run => run.steps).filter(step => step.judgeFailed).length;
+  const { meta, runs, runsRequested, meanCostUsd, quality, stepsWithoutTiming, stepsNotGraded } = result;
   return [
     `Based on ${runs.length} of ${count(runsRequested, "run")}`,
     `Mean cost per run: ${meanCostUsd === null ? "unpriced" : `$${meanCostUsd.toFixed(4)}`}`,
@@ -63,7 +62,7 @@ export function summaryLines(result: ExecutionResult): string[] {
     ...(stepsWithoutTiming
       ? [`Left out of the timing: ${count(stepsWithoutTiming, "reply", "replies")} had no time to first token`]
       : []),
-    ...(ungraded ? [`Left out of the quality: ${count(ungraded, "step")} could not be graded`] : []),
+    ...(stepsNotGraded ? [`Left out of the quality: ${count(stepsNotGraded, "step")} could not be graded`] : []),
     ...result.discarded.map(({ run, reason }) => `Discarded an attempt at run ${run}: ${reason}`),
     ...runs.flatMap(({ run, flags }) => flags.map(flag => `Run ${run}: ${flag}`)),
     ...(meta.instructionsSource === "working tree"

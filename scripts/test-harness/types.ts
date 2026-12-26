@@ -35,6 +35,7 @@ export interface RunResult {
   run: number; steps: StepResult[];
   costUsd: number | null; inputTokens: number; outputTokens: number;
   meanFirstTokenMs: number | null; medianFirstTokenMs: number | null; stepsWithoutTiming: number;
+  stepsNotGraded: number;                            // scored steps the judge failed on, left out of quality
   stepsCompleted: number; quality: number | null; stockReplies: number;
   flags: string[];                                   // what a reader has to know about how the run went
   transcript: TranscriptEntry[];                     // the whole run, written to its own file and left out of results.json
@@ -50,6 +51,6 @@ export interface ExecutionResult {
   meta: ExecutionMeta; runs: RunResult[]; runsRequested: number;
   discarded: DiscardedAttempt[];                     // every attempt at a run that was thrown away
   meanCostUsd: number | null; meanFirstTokenMs: number | null; medianFirstTokenMs: number | null;
-  stepsWithoutTiming: number; stepsCompleted: number; quality: number | null; stockReplies: number;
+  stepsWithoutTiming: number; stepsNotGraded: number; stepsCompleted: number; quality: number | null; stockReplies: number;
   perStep: { step: number; meanQuality: number | null; lowestQuality: number | null; runsCompleted: number }[];
 }

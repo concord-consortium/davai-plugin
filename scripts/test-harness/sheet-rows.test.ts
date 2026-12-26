@@ -52,7 +52,7 @@ describe("headers", () => {
       "Execution", "Date", "Model", "Effort", "Plugin", "Backend", "Image tag", "Instructions source",
       "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Runs discarded",
       "Mean cost ($)", "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
-      "Steps completed (of 14)", "Quality (1-5)", "Stock replies",
+      "Steps not graded", "Steps completed (of 14)", "Quality (1-5)", "Stock replies",
       ...perStepNames(1, 14, ["quality", "lowest", "completed (of runs)"])
     ]);
   });
@@ -60,8 +60,8 @@ describe("headers", () => {
   it("puts the run columns in the decided order", () => {
     expect(runsHeader).toEqual([
       "Execution", "Run", "Model", "Cost ($)", "Input tokens", "Output tokens", "Mean time to first token (s)",
-      "Median time to first token (s)", "Steps without timing", "Steps completed (of 14)", "Quality (1-5)",
-      "Stock replies", ...perStepNames(1, 14, ["completed", "quality"]), ...perStepNames(1, 15, ["first token (s)"])
+      "Median time to first token (s)", "Steps without timing", "Steps not graded", "Steps completed (of 14)",
+      "Quality (1-5)", "Stock replies", ...perStepNames(1, 14, ["completed", "quality"]), ...perStepNames(1, 15, ["first token (s)"])
     ]);
   });
 
@@ -112,6 +112,48 @@ describe("rows", () => {
     expect(summaryCell({ ...execution(), discarded }, "Runs discarded")).toBe(2);
     const { discarded: _, ...old } = execution();
     expect(summaryCell(old as ExecutionResult, "Runs discarded")).toBe(0);
+  });
+
+  it("put every value under its own header", () => {
+    // No two measurements are alike, so a swapped pair of columns shows.
+    const [n, scoredNumbers] = [steps.map(({ step: number }) => number), steps.slice(0, 14).map(s => s.step)];
+    const run = {
+      run: 7, costUsd: 0.1234, inputTokens: 50001, outputTokens: 6002, meanFirstTokenMs: 41000,
+      medianFirstTokenMs: 42000, stepsWithoutTiming: 43, stepsNotGraded: 44, stepsCompleted: 45, quality: 46,
+      stockReplies: 47, flags: [], transcript: [],
+      steps: n.map(number => step(number, {
+        completed: number % 3 === 0, quality: 100 + number, turns: [turn("scripted", { firstTokenMs: (200 + number) * 1000 })]
+      }))
+    };
+    const result: ExecutionResult = {
+      meta: { ...meta, rubricVersion: 21, checksVersion: 22 }, runs: [run], runsRequested: 3,
+      discarded: [1, 1, 2].map(number => ({ run: number, reason: "lost" })),
+      meanCostUsd: 0.5678, meanFirstTokenMs: 31000, medianFirstTokenMs: 32000, stepsWithoutTiming: 33,
+      stepsNotGraded: 34, stepsCompleted: 35, quality: 36, stockReplies: 37,
+      perStep: scoredNumbers.map(number => ({
+        step: number, meanQuality: 300 + number, lowestQuality: 400 + number, runsCompleted: 500 + number
+      }))
+    };
+
+    expect(summaryRow(result)).toEqual([
+      meta.id, "2026-12-26 13:07", "claude-haiku-5-5", "medium", "http://localhost:8080/", "staging",
+      "20261225-cc0f22e", "deployed commit", "189517db", "claude-opus-5-6", 21, 22, 1, 3, 0.5678, 31, 32, 33, 34,
+      35, 36, 37,
+      ...scoredNumbers.flatMap(number => [300 + number, 400 + number, 500 + number])
+    ]);
+    expect(runRows(result)).toEqual([[
+      meta.id, 7, "claude-haiku-5-5", 0.1234, 50001, 6002, 41, 42, 43, 44, 45, 46, 47,
+      ...scoredNumbers.flatMap(number => [number % 3 === 0 ? "yes" : "no", 100 + number]),
+      ...n.map(number => 200 + number)
+    ]]);
+  });
+
+  it("count no ungraded steps in results from before they were counted", () => {
+    const result = execution({}, 1);
+    const old: any = { ...result, runs: result.runs.map(({ stepsNotGraded: _, ...run }) => run) };
+    delete old.stepsNotGraded;
+    expect(summaryCell(old, "Steps not graded")).toBe(0);
+    expect(runCell(old, "Steps not graded")).toBe(0);
   });
 
   it("report each scored step", () => {

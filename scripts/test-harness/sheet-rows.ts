@@ -1,5 +1,6 @@
 // Lays a test execution out as the rows and columns of the results spreadsheet's Summary, Runs and
-// Transcripts tabs. Cells hold values only, never formulas.
+// Transcripts tabs. Cells hold values only, never formulas. Results from checks version 1 have no
+// `discarded` or `stepsNotGraded`; here that reads as none.
 import { kStockReply, steps } from "./steps";
 import { ExecutionResult, RunResult, StepResult } from "./types";
 
@@ -13,14 +14,14 @@ export const summaryHeader: string[] = [
   "Execution", "Date", "Model", "Effort", "Plugin", "Backend", "Image tag", "Instructions source",
   "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Runs discarded",
   "Mean cost ($)", "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
-  `Steps completed (of ${scoredSteps.length})`, "Quality (1-5)", "Stock replies",
+  "Steps not graded", `Steps completed (of ${scoredSteps.length})`, "Quality (1-5)", "Stock replies",
   ...scoredSteps.flatMap(({ step }) => [`S${step} quality`, `S${step} lowest`, `S${step} completed (of runs)`])
 ];
 
 export const runsHeader: string[] = [
   "Execution", "Run", "Model", "Cost ($)", "Input tokens", "Output tokens", "Mean time to first token (s)",
-  "Median time to first token (s)", "Steps without timing", `Steps completed (of ${scoredSteps.length})`,
-  "Quality (1-5)", "Stock replies",
+  "Median time to first token (s)", "Steps without timing", "Steps not graded",
+  `Steps completed (of ${scoredSteps.length})`, "Quality (1-5)", "Stock replies",
   ...scoredSteps.flatMap(({ step }) => [`S${step} completed`, `S${step} quality`]),
   ...steps.map(({ step }) => `S${step} first token (s)`)
 ];
@@ -50,13 +51,13 @@ export function summaryRow(result: ExecutionResult): Cell[] {
   ];
   const measurements = [
     cost(result.meanCostUsd), seconds(result.meanFirstTokenMs), seconds(result.medianFirstTokenMs),
-    result.stepsWithoutTiming, rounded(result.stepsCompleted), rounded(result.quality), result.stockReplies,
+    result.stepsWithoutTiming, result.stepsNotGraded ?? 0, rounded(result.stepsCompleted), rounded(result.quality),
+    result.stockReplies,
     ...scoredSteps.flatMap(({ step }) => {
       const found = perStep.find(entry => entry.step === step);
       return [rounded(found?.meanQuality), rounded(found?.lowestQuality), found?.runsCompleted ?? ""];
     })
   ];
-  // Results from before discarded attempts were recorded have no list of them.
   const discarded = result.discarded?.length ?? 0;
   // With no finished run there is nothing to measure, and a zero would read as a measurement.
   const measured = runs.length ? measurements : measurements.map(() => "");
@@ -69,8 +70,8 @@ export function runRows(result: ExecutionResult): Cell[][] {
   const { meta } = result;
   return result.runs.map(run => [
     meta.id, run.run, meta.model, cost(run.costUsd), run.inputTokens, run.outputTokens,
-    seconds(run.meanFirstTokenMs), seconds(run.medianFirstTokenMs), run.stepsWithoutTiming, run.stepsCompleted,
-    rounded(run.quality), run.stockReplies,
+    seconds(run.meanFirstTokenMs), seconds(run.medianFirstTokenMs), run.stepsWithoutTiming,
+    run.stepsNotGraded ?? 0, run.stepsCompleted, rounded(run.quality), run.stockReplies,
     ...scoredSteps.flatMap(({ step }) => {
       const found = stepOf(run, step);
       return [yesNo(found?.completed), rounded(found?.quality)];

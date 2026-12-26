@@ -3,7 +3,7 @@ import { ExecutionMeta, StepResult, TurnKind, TurnRecord } from "./types";
 
 interface TurnOptions { firstTokenMs?: number | null; costUsd?: number | null; }
 interface StepOptions extends TurnOptions {
-  completed?: boolean | null; quality?: number | null; stock?: TurnOptions; followups?: TurnOptions[];
+  completed?: boolean | null; quality?: number | null; judgeFailed?: boolean; stock?: TurnOptions; followups?: TurnOptions[];
 }
 
 const turn = (kind: TurnKind, { firstTokenMs = 1000, costUsd = 0.01 }: TurnOptions): TurnRecord => ({
@@ -12,11 +12,11 @@ const turn = (kind: TurnKind, { firstTokenMs = 1000, costUsd = 0.01 }: TurnOptio
 });
 
 const step = (n: number, options: StepOptions): StepResult => {
-  const { completed = true, quality = 4, stock, followups = [] } = options;
+  const { completed = true, quality = 4, judgeFailed = false, stock, followups = [] } = options;
   return {
     step: n, text: `step ${n}`,
     turns: [turn("scripted", options), ...(stock ? [turn("stock", stock)] : []), ...followups.map(f => turn("followup", f))],
-    stockReplyUsed: !!stock, completed, quality, judge: null, judgeReason: "", judgeFailed: false
+    stockReplyUsed: !!stock, completed, quality, judge: null, judgeReason: "", judgeFailed
   };
 };
 
@@ -55,6 +55,15 @@ it("leaves a step with no timing out of the timing numbers and counts it", () =>
 
 it("reports cost as unknown for the run when any counted turn has no price", () => {
   expect(summarizeRun(1, [step(1, { costUsd: 0.01 }), step(2, { costUsd: null })]).costUsd).toBeNull();
+});
+
+it("counts the scored steps the judge failed on, per run and over all runs", () => {
+  const ungraded = { quality: null, judgeFailed: true };
+  const a = summarizeRun(1, [step(1, ungraded), step(2, ungraded), step(3, { quality: 5 }), step(15, ungraded)]);
+  const b = summarizeRun(2, [step(1, ungraded), step(2, {})]);
+  expect(a).toMatchObject({ stepsNotGraded: 2, quality: 5 });
+  expect(b.stepsNotGraded).toBe(1);
+  expect(summarizeExecution(meta, [a, b], 2).stepsNotGraded).toBe(3);
 });
 
 it("carries a run's flags and the discarded attempts into the results", () => {
