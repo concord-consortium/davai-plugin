@@ -92,13 +92,21 @@ npm run test:harness -- [--model <id>] [--effort <level>] [--plugin <url>] [--ru
 |---|---|---|
 | `--model` | A model id from `llmList` in [`src/app-config.json`](src/app-config.json) | `claude-haiku-5-5` |
 | `--effort` | Thinking level | the model's default |
-| `--plugin` | URL of the plugin build to test | the local checkout |
+| `--plugin` | URL of the plugin build to test, which also decides the backend (below) | the local checkout |
 | `--runs` | How many times to run the conversation | 3 |
 | `--headless` | Hide the browser window, which can distort timing | off |
 
-By default it runs the plugin from your local checkout (starting `npm start` if nothing is on port 8080) against the deployed **staging** backend; it deploys nothing. It needs `ANTHROPIC_API_KEY` in `backend/.env`, and a current AWS sign-in for the `agentcore` profile to record which backend version it tested. Without the sign-in, the judge grades against the instructions in your working tree.
+By default it runs the plugin from your local checkout (starting `npm start` if nothing is on port 8080) against the deployed **staging** backend; it deploys nothing. With `--plugin`, the URL decides which backend is tested:
 
-Results go to `test-harness-results/` (gitignored).
+| `--plugin` URL | Backend | AWS profile |
+|---|---|---|
+| A `version/…` build, or the released page (`…/davai-plugin/`) | production stack, `production` endpoint | `default` |
+| A `branch/main/` build | production stack, `DEFAULT` endpoint | `default` |
+| Any other URL, including the local checkout | staging stack | `agentcore` |
+
+It needs `ANTHROPIC_API_KEY` in `backend/.env`, and a current AWS sign-in for that profile to record which backend version it tested. Without the sign-in, the judge grades against the instructions in your working tree.
+
+Results go to `test-harness-results/` (gitignored). The local `davai-test-harness` Claude Code skill can add them to the shared results sheet.
 
 ## Configuration Settings
 
