@@ -46,8 +46,9 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     entries.filter(entry => entry.debugEvent === event).map(entry => entry.content);
   const elapsed = (text: string | undefined) => text === undefined ? null : parseElapsed(text);
 
-  const replies = entries.filter(entry => entry.speaker === "DAVAI");
-  const reply = replies[replies.length - 1]?.content ?? "";
+  // Text that DAVAI writes before a tool call is a message of its own.
+  const messages = entries.filter(entry => entry.speaker === "DAVAI" && entry.content.trim())
+    .map(entry => entry.content);
 
   const usages = contents("Token usage").map(content => parseJson(content) ?? {});
   const priced = usages.every(usage => typeof usage.estCost === "number");
@@ -58,7 +59,7 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
   return {
     kind,
     prompt,
-    reply,
+    reply: messages.join("\n\n"),
     firstTokenMs: elapsed(contents("Begin response time")[0]),
     completedMs: elapsed(completed[completed.length - 1]),
     costUsd: priced ? total("estCost") : null,
@@ -71,7 +72,7 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     graphData: contents("Graph data generated"),
     // Only these mean the turn itself died. DAVAI is told about a failed tool call and can go on, and
     // a lost tool output ends up as a failed submit too.
-    errored: reply === kErrorReply || contents("Failed to handle message submit").length > 0,
+    errored: messages[messages.length - 1] === kErrorReply || contents("Failed to handle message submit").length > 0,
     timedOut
   };
 }

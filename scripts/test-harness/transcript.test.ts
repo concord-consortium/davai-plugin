@@ -1,4 +1,5 @@
 import { formatElapsedTime } from "../../src/utils/utils";
+import { headingCount } from "./steps";
 import { kErrorReply, parseElapsed, turnFromEntries } from "./transcript";
 
 const e = (speaker: string, debugEvent: string, content: string) => ({ timestamp: "t", speaker, debugEvent, content });
@@ -50,6 +51,36 @@ it("reads tool calls made after a tool output, CODAP requests, the dataset summa
   expect(turn).toMatchObject({ kind: "followup", prompt: "x", reply: "Recovered.", errored: false, timedOut: true,
     datasetSummary: "{\"cases\":27}", codapRequests: [request],
     toolCalls: [{ type: "get_dataset_summary", request: { dataContext: "Mammals" }, output: null }] });
+});
+
+describe("reply", () => {
+  // Shortened from a real step 15, where DAVAI wrote messages between its tool calls.
+  const messages = [
+    "I'll try a log transform of Mass, which often straightens curved patterns.",
+    "CODAP doesn't recognize `log10` in this formula. I'll switch to the natural log, which CODAP supports.",
+    "#### What the Log Transform Shows\n\n- I added a Log Mass attribute.\n\n#### Ideas to Explore\n\n- A power curve."
+  ];
+  const exchange = messages.flatMap(message => [
+    e("DAVAI", "", message),
+    e("Debug Log", "Begin response time", "2.71 s"),
+    e("Debug Log", "Completed response time", "3.16 s")
+  ]);
+
+  it("is every message of the turn, in order, with a blank line between", () => {
+    const { reply } = turnFromEntries("scripted", "x", exchange, false);
+    expect(reply).toBe(messages.join("\n\n"));
+    expect(headingCount(reply)).toBe(2);
+  });
+
+  it("leaves out empty messages, and is empty when there are none", () => {
+    expect(turnFromEntries("scripted", "x", [e("DAVAI", "", ""), ...exchange.slice(0, 1)], false).reply).toBe(messages[0]);
+    expect(turnFromEntries("scripted", "x", [], false).reply).toBe("");
+  });
+
+  it("keeps what came before the error message", () => {
+    const turn = turnFromEntries("scripted", "x", [exchange[0], e("DAVAI", "", kErrorReply)], false);
+    expect(turn).toMatchObject({ reply: `${messages[0]}\n\n${kErrorReply}`, errored: true });
+  });
 });
 
 describe("errored", () => {
