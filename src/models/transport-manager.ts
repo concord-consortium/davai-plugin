@@ -1,6 +1,6 @@
 import * as Tone  from "tone";
 import { action, computed, makeObservable, observable } from "mobx";
-import { cancelAllCues, playCue } from "../utils/cue-audio-player";
+import { cancelAllCues, cancelCue, playCue } from "../utils/cue-audio-player";
 
 export interface ITransportEventScheduler {
   scheduleTransportEvents(manager: TransportManager): (() => void) | undefined;
@@ -26,6 +26,10 @@ export const kStartCueTime = 0.35;
 // A relative Tone time is measured from Tone.now(), which is already kLookAheadTime ahead.
 const kStartAfterCueTime = `+${kStartCueTime - kLookAheadTime}`;
 
+// How quickly the tones are faded out and back in around the loop gap, in seconds.
+// Short enough to be heard as a cut, long enough not to click.
+const kOutputFadeTime = 0.02;
+
 // Note: that Tone.now() and Tone.getTransport().seconds add the lookAhead time
 // to the returned time. See tone-js.md for more details.
 
@@ -48,7 +52,9 @@ if (Tone.Context) {
 }
 
 export class TransportManager {
-  pan = new Tone.Panner(-1).toDestination();
+  // Everything the schedulers play passes through here, so it can be silenced as a whole.
+  output = new Tone.Gain(1).toDestination();
+  pan = new Tone.Panner(-1).connect(this.output);
   input: Tone.InputNode = this.pan;
 
   speed = 1;
@@ -60,7 +66,7 @@ export class TransportManager {
   animationFrameId: number | null = null;
   panScheduleId: number | null = null;
   endPauseScheduleId: number | null = null;
-  loopStartCueScheduleId: number | null = null;
+  loopGapScheduleIds: number[] = [];
   // True from pressing play at the beginning until the transport reports it has started.
   startPending = false;
   // True while a paused transport is being moved to a new position, which pauses it again.
@@ -177,6 +183,9 @@ export class TransportManager {
   handlePause(eventTime: number) {
     this.updateState(eventTime);
     this.stopAnimationFrame();
+    // A "start" cue for the next pass of a loop may be queued or speaking. That pass is
+    // not going to happen now.
+    cancelCue("start");
     // Play the "end" cue when playback reaches the end of the sonification.
     // We detect this here rather than via a transport.schedule() callback because
     // transport.schedule() can fire multiple times near the end boundary, queuing
@@ -275,19 +284,26 @@ export class TransportManager {
       Tone.getTransport().clear(this.endPauseScheduleId);
       this.endPauseScheduleId = null;
     }
-    if (this.loopStartCueScheduleId != null) {
-      Tone.getTransport().clear(this.loopStartCueScheduleId);
-      this.loopStartCueScheduleId = null;
-    }
+    this.loopGapScheduleIds.forEach(id => Tone.getTransport().clear(id));
+    this.loopGapScheduleIds = [];
     if (Tone.getTransport().loop) {
       // If looping is enabled, we don't need to schedule an end pause. Instead each pass
       // ends with the "start" cue for the next one, spoken in the gap that updateLoopEnd
       // leaves before the loop wraps, so the word is over before the points begin again.
       // The callback runs ahead of `time`, so the cue is handed the remaining wait and
       // starts on the audio clock rather than on a timer.
-      this.loopStartCueScheduleId = Tone.getTransport().schedule((time) => {
-        playCue("start", time - Tone.immediate());
-      }, this.duration + kEndBuffer);
+      // A tone that is still sounding at the end of the points, such as a continuous
+      // oscillator, would carry on through the gap, so the output is silenced for it.
+      const transport = Tone.getTransport();
+      this.loopGapScheduleIds = [
+        transport.schedule((time) => {
+          this.output.gain.rampTo(0, kOutputFadeTime, time);
+          playCue("start", time - Tone.immediate());
+        }, this.duration + kEndBuffer),
+        transport.schedule((time) => {
+          this.output.gain.rampTo(1, kOutputFadeTime, time);
+        }, 0),
+      ];
       return;
     }
     this.endPauseScheduleId = Tone.getTransport().schedule((time) => {
@@ -310,6 +326,7 @@ export class TransportManager {
     Tone.getTransport().off("pause", this.handlePause);
     Tone.getTransport().off("loop", this.handleLoop);
     this.pan.dispose();
+    this.output.dispose();
   }
 
   addSchedulerDisposer(disposer: (() => void) | undefined) {
@@ -371,11 +388,17 @@ export class TransportManager {
     this.updateEndPause();
 
     // A loop runs on past the end of the points while the next pass's "start" cue is
-    // spoken. If looping is turned off in that gap, the pause just scheduled is already
-    // behind us and would never fire, so end the playback here instead.
-    if (!loop && this.isPlaying && Tone.getTransport().seconds >= this.duration + kEndBuffer) {
+    // spoken. If looping is turned off by then, the pause just scheduled can never fire.
+    // Scheduled events fire on `seconds`, which runs kLookAheadTime ahead of what is
+    // audible, so the last tone may still be ringing out: pause where the points end,
+    // or at once if the listener is already past that.
+    const transport = Tone.getTransport();
+    const endOfPoints = this.duration + kEndBuffer;
+    if (!loop && this.isPlaying && transport.seconds >= endOfPoints) {
+      const now = Tone.immediate();
+      const remaining = Math.max(0, endOfPoints - transport.getSecondsAtTime(now));
       cancelAllCues();
-      Tone.getTransport().pause(Tone.immediate());
+      transport.pause(now + remaining);
     }
   }
 
@@ -403,6 +426,7 @@ export class TransportManager {
       // fires when resuming from a pause and when the speed changes. It has to follow
       // scheduleTransportEvents, which cancels any cue still playing.
       playCue("start");
+      this.output.gain.rampTo(1, kOutputFadeTime);
       this.startPending = true;
       this.repositioning = false;
 
@@ -518,6 +542,7 @@ export class TransportManager {
     Tone.getTransport().cancel();
 
     this.resetPlaybackState();
+    this.output.gain.rampTo(1, kOutputFadeTime);
     this.setDurationScale(1);
 
     if (this.animationFrameId != null) {

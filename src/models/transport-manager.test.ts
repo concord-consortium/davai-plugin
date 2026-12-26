@@ -1,9 +1,10 @@
-import { cancelAllCues, playCue } from "../utils/cue-audio-player";
+import { cancelAllCues, cancelCue, playCue } from "../utils/cue-audio-player";
 import { kStartCueTime, TransportManager } from "./transport-manager";
 
 jest.mock("../utils/cue-audio-player", () => ({
   playCue: jest.fn(),
   cancelAllCues: jest.fn(),
+  cancelCue: jest.fn(),
 }));
 
 const mockTransport: any = {
@@ -21,15 +22,20 @@ const mockTransport: any = {
   clear: jest.fn(),
   schedule: jest.fn((_callback: (time: number) => void, _time: number) => 1),
   scheduleRepeat: jest.fn(() => 2),
-  getSecondsAtTime: jest.fn((): number => mockTransport.seconds),
+  // The position that is audible now. Tone's `seconds` runs 0.1 s ahead of it.
+  audibleSeconds: undefined as number | undefined,
+  getSecondsAtTime: jest.fn((): number => mockTransport.audibleSeconds ?? mockTransport.seconds),
 };
+
+const mockOutputGain = { rampTo: jest.fn(), value: 1 };
 
 jest.mock("tone", () => ({
   getTransport: () => mockTransport,
   getContext: () => ({ lookAhead: 0 }),
   immediate: () => 0,
   now: () => 0,
-  Panner: jest.fn(() => ({ toDestination: jest.fn(() => ({ pan: {} })), dispose: jest.fn() })),
+  Panner: jest.fn(() => ({ connect: jest.fn(() => ({ pan: {} })), dispose: jest.fn() })),
+  Gain: jest.fn(() => ({ toDestination: jest.fn(() => ({ gain: mockOutputGain, dispose: jest.fn() })) })),
 }));
 
 const cuesPlayed = () => (playCue as jest.Mock).mock.calls.map(call => call[0]);
@@ -50,6 +56,7 @@ describe("TransportManager cues", () => {
     mockTransport.state = "stopped";
     mockTransport.seconds = 0;
     mockTransport.loop = false;
+    mockTransport.audibleSeconds = undefined;
     jest.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
     manager = new TransportManager();
   });
@@ -134,6 +141,63 @@ describe("TransportManager cues", () => {
     expect(cuesPlayed()).toEqual(["start", "start"]);
     // The callback runs 0.1 s early, and the cue is told to wait out the difference.
     expect((playCue as jest.Mock).mock.calls[0][1]).toBeCloseTo(0.1);
+  });
+
+  it("silences the tones during the gap, and restores them for the next pass", () => {
+    // A continuous tone that is still sounding at the end of the points would otherwise
+    // carry on through the gap, over the word "start".
+    mockTransport.loop = true;
+    manager.setLooping(true);
+    manager.playPause();
+    transportBecomes("started", 0);
+    mockOutputGain.rampTo.mockClear();
+
+    const endOfPoints = manager.duration + 0.15;
+    const callbacksAt = (when: number) => mockTransport.schedule.mock.calls
+      .filter((call: any[]) => call[1] === when).map((call: any[]) => call[0]);
+
+    callbacksAt(endOfPoints).forEach((callback: (time: number) => void) => callback(7));
+    expect(mockOutputGain.rampTo).toHaveBeenLastCalledWith(0, expect.any(Number), 7);
+
+    callbacksAt(0).forEach((callback: (time: number) => void) => callback(8));
+    expect(mockOutputGain.rampTo).toHaveBeenLastCalledWith(1, expect.any(Number), 8);
+  });
+
+  it("restores the tones when playing from the beginning", () => {
+    manager.playPause();
+
+    expect(mockOutputGain.rampTo).toHaveBeenLastCalledWith(1, expect.any(Number));
+  });
+
+  it("drops a start cue that is queued or speaking when playback is paused", () => {
+    mockTransport.loop = true;
+    manager.setLooping(true);
+    manager.playPause();
+    transportBecomes("started", 0);
+    (cancelCue as jest.Mock).mockClear();
+
+    transportBecomes("paused", 3);
+
+    expect(cancelCue).toHaveBeenCalledWith("start");
+  });
+
+  it("lets the last tone ring out when looping is turned off just before the gap", () => {
+    // Tone's position runs 0.1 s ahead of what is audible. Once it passes the end of the
+    // points the pause scheduled there can no longer fire, but the listener is not there yet.
+    mockTransport.loop = true;
+    manager.setLooping(true);
+    manager.playPause();
+    transportBecomes("started", 0);
+    const endOfPoints = manager.duration + 0.15;
+    mockTransport.seconds = endOfPoints + 0.04;
+    mockTransport.audibleSeconds = endOfPoints - 0.06;
+    mockTransport.pause.mockClear();
+
+    mockTransport.loop = false;
+    manager.setLooping(false);
+
+    expect(mockTransport.pause).toHaveBeenCalledTimes(1);
+    expect(mockTransport.pause.mock.calls[0][0]).toBeCloseTo(0.06);
   });
 
   it("ends playback when looping is turned off during the gap before the next pass", () => {

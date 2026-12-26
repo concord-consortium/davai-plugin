@@ -20,7 +20,7 @@ let audioContext: AudioContext | null = null;
 let gainNode: GainNode | null = null;
 let buffers: Map<CueLabel, AudioBuffer> | null = null;
 let loadPromise: Promise<void> | null = null;
-const activeSources = new Set<AudioBufferSourceNode>();
+const activeSources = new Map<AudioBufferSourceNode, CueLabel>();
 
 /**
  * Creates the AudioContext and decodes all MP3 cue files into AudioBuffers.
@@ -93,7 +93,7 @@ export function playCue(label: CueLabel, delaySeconds = 0): void {
   source.buffer = buffer;
   source.connect(gainNode);
 
-  activeSources.add(source);
+  activeSources.set(source, label);
   source.onended = () => {
     activeSources.delete(source);
   };
@@ -109,7 +109,7 @@ export function playCue(label: CueLabel, delaySeconds = 0): void {
  * Stops all currently-playing cue clips.
  */
 export function cancelAllCues(): void {
-  for (const source of activeSources) {
+  for (const source of activeSources.keys()) {
     try {
       source.stop();
     } catch {
@@ -117,6 +117,21 @@ export function cancelAllCues(): void {
     }
   }
   activeSources.clear();
+}
+
+/**
+ * Stops the clips for one cue label, whether playing or still waiting to start.
+ */
+export function cancelCue(label: CueLabel): void {
+  for (const [source, sourceLabel] of activeSources) {
+    if (sourceLabel !== label) continue;
+    try {
+      source.stop();
+    } catch {
+      // Already stopped
+    }
+    activeSources.delete(source);
+  }
 }
 
 /**

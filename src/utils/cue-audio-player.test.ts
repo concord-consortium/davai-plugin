@@ -1,4 +1,4 @@
-import { loadCueBuffers, playCue, cancelAllCues, disposeCuePlayer } from "./cue-audio-player";
+import { loadCueBuffers, playCue, cancelAllCues, cancelCue, disposeCuePlayer } from "./cue-audio-player";
 
 // Mock AudioBufferSourceNode
 const createMockSourceNode = () => {
@@ -238,6 +238,23 @@ describe("playCue", () => {
 
     expect(sourceNodes).toHaveLength(3);
     sourceNodes.forEach((s) => expect(s.start).toHaveBeenCalled());
+  });
+});
+
+describe("cancelCue", () => {
+  it("stops only the cues with that label, including one that has not started yet", async () => {
+    const { ctx, sourceNodes } = createMockAudioContext();
+    (window as any).AudioContext = jest.fn(() => ctx);
+    mockFetchSuccess();
+
+    await loadCueBuffers();
+    playCue("mean");
+    playCue("start", 0.1);
+
+    cancelCue("start");
+
+    expect(sourceNodes[0].stop).not.toHaveBeenCalled();
+    expect(sourceNodes[1].stop).toHaveBeenCalled();
   });
 });
 
