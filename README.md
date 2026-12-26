@@ -80,6 +80,36 @@ The **frontend** and the **backend** deploy through independent paths, and a rel
 
 If you tag before promoting, the released frontend talks to an older backend. See [docs/deploy.md](docs/deploy.md) for the details.
 
+## Test harness
+
+The harness in [`scripts/test-harness`](scripts/test-harness) measures how DAVAI behaves, so that models and versions of its instructions can be compared. It sends a fixed 15-step conversation to DAVAI in CODAP, several times over, and records cost, time to first token, steps completed and a quality score from a judge model. The last step is exploratory: it is recorded, but counts toward none of these. Time to first token runs from sending the question to the first word of DAVAI's final answer, after any CODAP work.
+
+```bash
+npm run test:harness -- [--model <id>] [--effort <level>] [--plugin <url>] [--runs 1-5] [--headless]
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--model` | A model id from `llmList` in [`src/app-config.json`](src/app-config.json), other than the Mock and Local ones | `claude-haiku-5-5` |
+| `--effort` | Thinking level; the harness stops if the model does not offer it | the model's default |
+| `--plugin` | URL of the plugin build to test, which also decides the backend (below) | the local checkout |
+| `--runs` | How many times to run the conversation | 3 |
+| `--headless` | Hide the browser window, which can distort timing | off |
+
+By default it runs the plugin from your local checkout (starting `npm start` if nothing is on port 8080) against the deployed **staging** backend; it deploys nothing. With `--plugin`, the URL decides which backend is tested:
+
+| `--plugin` URL | Backend | AWS profile |
+|---|---|---|
+| A `version/…` build, or the released page (`…/davai-plugin/`) | production stack, `production` endpoint | `default` |
+| A `branch/main/` build | production stack, `DEFAULT` endpoint | `default` |
+| Any other URL, including the local checkout | staging stack | `agentcore` |
+
+The harness stops after the first message if the plugin turns out to be talking to another backend than this table says, as a dev server that was already running with `WS_SERVER_URL` set would.
+
+It needs `ANTHROPIC_API_KEY` in `backend/.env`, and a current AWS sign-in for that profile to record which backend version it tested. Without the sign-in, the judge grades against the instructions in your working tree.
+
+Results go to `test-harness-results/` (gitignored). The local `davai-test-harness` Claude Code skill can add them to the shared results sheet.
+
 ## Configuration Settings
 
 Configuration settings control various aspects of the application's behavior and appearance. Access to the configuration settings is provided by `AppConfigContext` via the `useAppConfigContext` hook.

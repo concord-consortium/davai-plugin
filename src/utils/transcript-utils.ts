@@ -8,7 +8,7 @@ const CSV_HEADER = ["timestamp", "speaker", "debug event", "message"];
 
 // Matches a base64 image data URI (e.g. CODAP's graph exportDataUri). The base64
 // run ends at the first non-base64 char (e.g. the closing quote in the debug JSON).
-const IMAGE_DATA_URI_RE = /data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+export const IMAGE_DATA_URI_RE = /data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
 
 export interface CapturedImage {
   /** File name within the zip's images/ folder, e.g. "image-001.png". */

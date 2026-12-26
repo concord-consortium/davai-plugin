@@ -24,6 +24,7 @@ import { forSpeechMultiline } from "../utils/speech-text";
 import { localLlmService } from "../utils/local-llm/local-llm-service";
 import { findEntryByLlmId } from "../utils/llm-effort";
 import { createLoadAnnouncer } from "./local-model-load-announcer";
+import { installTestHook } from "../utils/test-hook";
 
 import "./App.scss";
 
@@ -268,6 +269,20 @@ export const App = observer(() => {
     }
 
   };
+
+  // handleChatInputSubmit is recreated on each render, so the test hook calls it through a ref.
+  const submitRef = useRef(handleChatInputSubmit);
+  submitRef.current = handleChatInputSubmit;
+
+  useEffect(() => {
+    if (!appConfig.isDevMode) return;
+    return installTestHook({
+      submit: (text) => submitRef.current(text),
+      isResponding: () => assistantStore.isResponding,
+      getMessages: () => transcriptStore.messages,
+      sendCodapRequest: (request) => codapInterface.sendRequest(request as any),
+    });
+  }, [appConfig.isDevMode, assistantStore, transcriptStore]);
 
   const handleCancel = () => {
     assistantStore.handleCancel();

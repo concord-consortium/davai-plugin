@@ -18,3 +18,7 @@ declare module "loess" {
     };
   }
 }
+// Inline import type: a top-level import would turn this file into a module.
+interface Window {
+  davaiTest?: import("../utils/test-hook").IDavaiTestHook;
+}
