@@ -1,4 +1,4 @@
-import { createSession, isPluginFrame, PluginLink } from "./browser-session";
+import { checkSettings, createSession, isPluginFrame, PluginLink } from "./browser-session";
 import { SessionLostError, TimeoutError, TranscriptEntry } from "./types";
 
 const entry = (debugEvent: string, content: string): TranscriptEntry =>
@@ -15,6 +15,7 @@ const setup = (handlers: Handlers = {}) => {
       const handler = handlers[method];
       return handler ? handler(arg) : method === "messages" ? [...transcript] : undefined;
     },
+    menuValue: async () => null,
     cancel,
     close: async () => undefined
   };
@@ -29,6 +30,49 @@ describe("isPluginFrame", () => {
     expect(isPluginFrame("http://localhost:8080/app/?di=http%3A%2F%2Flocalhost%3A8080%2F", plugin)).toBe(false);
     expect(isPluginFrame("about:blank", plugin)).toBe(false);
     expect(isPluginFrame("", plugin)).toBe(false);
+  });
+});
+
+describe("checkSettings", () => {
+  const kHaiku = JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" });
+  const check = (menus: { llm: string | null; effort?: string | null }, effort: string | null = null) => {
+    const link: PluginLink = {
+      call: never,
+      menuValue: async id => id === "llm-select" ? menus.llm : menus.effort ?? null,
+      cancel: async () => undefined,
+      close: async () => undefined
+    };
+    return checkSettings(link, "claude-haiku-5-5", effort);
+  };
+
+  it("gives the thinking level in use", async () => {
+    expect(await check({ llm: kHaiku, effort: "medium" })).toBe("medium");
+    expect(await check({ llm: kHaiku, effort: "high" }, "high")).toBe("high");
+  });
+
+  it("does without a thinking level when none was asked for", async () => {
+    expect(await check({ llm: kHaiku, effort: null })).toBeNull();
+    expect(await check({ llm: kHaiku, effort: "" })).toBeNull();
+  });
+
+  it.each([null, "", "not json", "null"])("stops when the model menu reads %j", async llm => {
+    await expect(check({ llm })).rejects.toThrow(/^The plugin's model menu could not be read$/);
+  });
+
+  it("stops when the plugin runs another model", async () => {
+    const llm = JSON.stringify({ id: "gpt-5", provider: "OpenAI" });
+    await expect(check({ llm })).rejects.toThrow(/^The plugin is not running the model that was asked for/);
+  });
+
+  it("stops when a thinking level was asked for and cannot be read", async () => {
+    await expect(check({ llm: kHaiku, effort: null }, "high"))
+      .rejects.toThrow(/^The plugin's thinking level menu could not be read$/);
+  });
+
+  // The menu is empty for a model that has no thinking levels.
+  it.each(["medium", ""])("stops when high was asked for and the menu shows %j", async effort => {
+    await expect(check({ llm: kHaiku, effort }, "high"))
+      .rejects.toThrow(/^The plugin is not using the thinking level that was asked for/);
   });
 });
 

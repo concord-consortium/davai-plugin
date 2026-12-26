@@ -33,6 +33,8 @@ type HookMethod = "send" | "whenIdle" | "messages" | "codapRequest";
 /** What a session needs from the page. `call` rejects with SessionLostError when the page is gone. */
 export interface PluginLink {
   call(method: HookMethod, arg?: unknown): Promise<unknown>;
+  /** The value selected in one of the development options' menus, or null if the menu cannot be read. */
+  menuValue(id: "llm-select" | "effort-select"): Promise<string | null>;
   cancel(): Promise<void>;
   close(): Promise<void>;
 }
@@ -114,16 +116,32 @@ async function findPlugin(page: Page, pluginUrl: string, lost: () => string | nu
   throw new Error("The plugin build has no test hook: it predates window.davaiTest or is not in development mode");
 }
 
-// The value selected in one of the development options' menus, or null if it cannot be read.
-const menuValue = (frame: Frame, id: string): Promise<string | null> =>
-  frame.locator(`#${id}`).inputValue({ timeout: 5000 }).catch(() => null);
-
-async function checkModel(frame: Frame, model: string) {
-  const selected = await menuValue(frame, "llm-select");
-  // The plugin ignores a model it does not know, and the results would carry the wrong name.
-  if (selected && JSON.parse(selected).id !== model) {
-    throw new Error(`The plugin does not offer the model ${model}`);
+const modelIdOf = (selected: string | null): string | null => {
+  try {
+    return JSON.parse(selected ?? "").id;
+  } catch {
+    return null;
   }
+};
+
+/**
+ * The plugin ignores a model or thinking level that it does not know, and the results would carry the
+ * wrong name, so either stops the harness before a message is sent. Returns the thinking level DAVAI is
+ * running at, or null if none was asked for and it cannot be read.
+ */
+export async function checkSettings(link: PluginLink, model: string, effort: string | null): Promise<string | null> {
+  const modelInUse = modelIdOf(await link.menuValue("llm-select"));
+  if (!modelInUse) throw new Error("The plugin's model menu could not be read");
+  if (modelInUse !== model) {
+    throw new Error("The plugin is not running the model that was asked for; it may not offer it");
+  }
+
+  const effortInUse = await link.menuValue("effort-select");
+  if (effort !== null && effortInUse === null) throw new Error("The plugin's thinking level menu could not be read");
+  if (effort !== null && effortInUse !== effort) {
+    throw new Error("The plugin is not using the thinking level that was asked for; the model may not offer it");
+  }
+  return effortInUse || null;
 }
 
 function pluginLink(
@@ -146,6 +164,16 @@ function pluginLink(
       }
       if (!outcome.ok) throw new Error(`The plugin's ${method} failed (${outcome.name})`);
       return outcome.value;
+    },
+    async menuValue(id) {
+      try {
+        return await frame.locator(`#${id}`).inputValue({ timeout: 5000 });
+      } catch {
+        // With the page gone the run can be tried again; a menu that is not there will not come back.
+        const reason = lost();
+        if (reason) throw new SessionLostError(reason);
+        return null;
+      }
     },
     // The button is there only while DAVAI is busy, so not finding it is fine.
     cancel: () => frame.getByLabel("Cancel processing").click({ timeout: 2000 }).catch(() => undefined),
@@ -182,10 +210,10 @@ export async function openBrowserSession(options: {
     const hook = await orLost(frame.evaluateHandle(() => (window as any).davaiTest));
     const link = pluginLink(browser, frame, hook, lost);
     await within(kLoadTimeoutMs, link.call("whenIdle"), () => new SessionLostError("DAVAI did not become idle"));
-    await checkModel(frame, model);
+    const effortInUse = await checkSettings(link, model, effort);
 
     const limits = { turnTimeoutMs, idleTimeoutMs: kIdleTimeoutMs, requestTimeoutMs: kRequestTimeoutMs };
-    return { ...createSession(link, limits), effort: await menuValue(frame, "effort-select") || null };
+    return { ...createSession(link, limits), effort: effortInUse };
   } catch (error) {
     await browser.close().catch(() => undefined);
     throw error;
