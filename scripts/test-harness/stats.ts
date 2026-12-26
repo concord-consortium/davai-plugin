@@ -1,4 +1,6 @@
-import { ExecutionMeta, ExecutionResult, RunResult, StepResult, TranscriptEntry, TurnRecord } from "./types";
+import {
+  DiscardedAttempt, ExecutionMeta, ExecutionResult, RunResult, StepResult, TranscriptEntry, TurnRecord
+} from "./types";
 
 // Steps after this one are explored rather than scored for completion or quality.
 const kLastScoredStep = 14;
@@ -27,7 +29,9 @@ const timing = (turns: TurnRecord[]) => {
   return { meanFirstTokenMs: mean(times), medianFirstTokenMs: median(times) };
 };
 
-export function summarizeRun(run: number, steps: StepResult[], transcript: TranscriptEntry[] = []): RunResult {
+export function summarizeRun(
+  run: number, steps: StepResult[], transcript: TranscriptEntry[] = [], flags: string[] = []
+): RunResult {
   // Follow-up turns vary from run to run, so they are left out to keep runs comparable.
   const counted = steps.flatMap(step => step.turns.filter(turn => turn.kind !== "followup"));
   const costs = allKnown(counted.map(turn => turn.costUsd));
@@ -45,11 +49,14 @@ export function summarizeRun(run: number, steps: StepResult[], transcript: Trans
     stepsCompleted: scored.filter(step => step.completed).length,
     quality: mean(known(scored.map(step => step.quality))),
     stockReplies: steps.filter(step => step.stockReplyUsed).length,
+    flags,
     transcript
   };
 }
 
-export function summarizeExecution(meta: ExecutionMeta, runs: RunResult[], runsRequested: number): ExecutionResult {
+export function summarizeExecution(
+  meta: ExecutionMeta, runs: RunResult[], runsRequested: number, discarded: DiscardedAttempt[] = []
+): ExecutionResult {
   const costs = allKnown(runs.map(run => run.costUsd));
   const allSteps = runs.flatMap(run => run.steps);
   const stepNumbers = [...new Set(allSteps.map(step => step.step))].sort((a, b) => a - b);
@@ -58,6 +65,7 @@ export function summarizeExecution(meta: ExecutionMeta, runs: RunResult[], runsR
     meta,
     runs,
     runsRequested,
+    discarded,
     meanCostUsd: costs && mean(costs),
     ...timing(scriptedTurns(allSteps)),
     stepsWithoutTiming: sum(runs.map(run => run.stepsWithoutTiming)),

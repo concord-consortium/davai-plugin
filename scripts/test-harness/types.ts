@@ -21,6 +21,7 @@ export interface TurnRecord {
   costUsd: number | null; inputTokens: number; outputTokens: number;
   toolCalls: ToolCall[]; codapRequests: any[]; codapResponses: any[];
   datasetSummary: string | null; graphData: string[];
+  backendAnswered: boolean;                          // a model call was reported, or words arrived
   errored: boolean; timedOut: boolean;
 }
 export interface JudgeAnswers { rightThing: number | null; followedRules: number | null; numbersSupported: number | null; interpretation: number | null; formatting: number | null; }
@@ -35,8 +36,10 @@ export interface RunResult {
   costUsd: number | null; inputTokens: number; outputTokens: number;
   meanFirstTokenMs: number | null; medianFirstTokenMs: number | null; stepsWithoutTiming: number;
   stepsCompleted: number; quality: number | null; stockReplies: number;
+  flags: string[];                                   // what a reader has to know about how the run went
   transcript: TranscriptEntry[];                     // the whole run, written to its own file and left out of results.json
 }
+export interface DiscardedAttempt { run: number; reason: string; }
 export interface ExecutionMeta {
   id: string; startedAt: string; model: string; effort: string; pluginUrl: string;
   backend: "staging" | "production DEFAULT" | "production"; imageTag: string;
@@ -45,6 +48,7 @@ export interface ExecutionMeta {
 }
 export interface ExecutionResult {
   meta: ExecutionMeta; runs: RunResult[]; runsRequested: number;
+  discarded: DiscardedAttempt[];                     // every attempt at a run that was thrown away
   meanCostUsd: number | null; meanFirstTokenMs: number | null; medianFirstTokenMs: number | null;
   stepsWithoutTiming: number; stepsCompleted: number; quality: number | null; stockReplies: number;
   perStep: { step: number; meanQuality: number | null; lowestQuality: number | null; runsCompleted: number }[];

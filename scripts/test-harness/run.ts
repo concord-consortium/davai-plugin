@@ -64,6 +64,8 @@ export function summaryLines(result: ExecutionResult): string[] {
       ? [`Left out of the timing: ${count(stepsWithoutTiming, "reply", "replies")} had no time to first token`]
       : []),
     ...(ungraded ? [`Left out of the quality: ${count(ungraded, "step")} could not be graded`] : []),
+    ...result.discarded.map(({ run, reason }) => `Discarded an attempt at run ${run}: ${reason}`),
+    ...runs.flatMap(({ run, flags }) => flags.map(flag => `Run ${run}: ${flag}`)),
     ...(meta.instructionsSource === "working tree"
       ? ["Warning: the judge graded against the instructions in the local working tree, not the deployed ones"]
       : [])
@@ -96,7 +98,7 @@ async function main(argv: string[]): Promise<number> {
   const isLocal = new URL(args.plugin).origin === new URL(kDevServerUrl).origin;
   const stopServer = isLocal ? await ensureDevServer(log) : async () => undefined;
   try {
-    const runs = await runAll(args.runs, {
+    const { runs, discarded } = await runAll(args.runs, {
       client, log, instructions: instructions.set,
       openSession: async () => {
         const session = await openBrowserSession({
@@ -117,7 +119,7 @@ async function main(argv: string[]): Promise<number> {
       pluginUrl: args.plugin, backend, imageTag: image?.imageTag ?? "unknown",
       instructionsSource: instructions.source, instructionsHash: instructions.hash,
       judgeModel: kJudgeModel, rubricVersion: kRubricVersion, checksVersion: kChecksVersion
-    }, runs, args.runs);
+    }, runs, args.runs, discarded);
     const folder = writeResults(result);
     summaryLines(result).forEach(log);
     log(`Results: ${folder}`);

@@ -6,7 +6,9 @@ import { askedInsteadOfActing, evidenceFromTurns, judgeStep, ModelClient, studen
 import { summarizeRun } from "./stats";
 import { kMaxFollowups, kStockReply, StepDefinition, steps } from "./steps";
 import { turnFromEntries } from "./transcript";
-import { DavaiSession, RunResult, SessionLostError, StepResult, TimeoutError, TurnKind, TurnRecord } from "./types";
+import {
+  DavaiSession, DiscardedAttempt, RunResult, SessionLostError, StepResult, TimeoutError, TurnKind, TurnRecord
+} from "./types";
 
 export interface RunDeps {
   openSession(): Promise<DavaiSession>;
@@ -41,8 +43,15 @@ async function codapState(session: DavaiSession): Promise<CodapState> {
 
 const failed = (turn: TurnRecord) => turn.errored || turn.timedOut;
 
-// This many failed steps in a row is taken for an outage rather than DAVAI's own failures.
-const kMaxFailedInARow = 3;
+// This many unanswered steps in a row is taken for an outage rather than DAVAI's own failures.
+const kMaxUnansweredInARow = 3;
+const kOutage = "three steps in a row failed with no answer from the backend";
+
+// A step that failed after the model answered, or that ran out of time, is DAVAI's failure.
+const unanswered = (turns: TurnRecord[]) => {
+  const last = turns[turns.length - 1];
+  return last.errored && !last.timedOut && !turns.some(turn => turn.backendAnswered);
+};
 
 async function converse(
   session: DavaiSession, step: StepDefinition, client: ModelClient, before: CodapState, first: CodapState
@@ -103,13 +112,15 @@ async function grade(
   return { quality: verdict.quality, judge: verdict.answers, judgeReason: verdict.reason, judgeFailed: verdict.failed };
 }
 
-export async function runOnce(run: number, deps: RunDeps): Promise<RunResult> {
+/** With `keep`, a run that looks like an outage is scored to its end and flagged, not given up. */
+export async function runOnce(run: number, deps: RunDeps, keep = false): Promise<RunResult> {
   const session = await deps.openSession();
   try {
     const results: StepResult[] = [];
     const earlier: string[] = [];
     let first: CodapState | undefined;
-    let failedInARow = 0;
+    const flags: string[] = [];
+    let unansweredInARow = 0;
 
     for (const step of steps) {
       const before = await codapState(session);
@@ -123,34 +134,43 @@ export async function runOnce(run: number, deps: RunDeps): Promise<RunResult> {
       const done = completed === null ? "n/a" : completed ? "yes" : "no";
       deps.log(`Run ${run} step ${step.step}: completed ${done}, quality ${graded.quality ?? "n/a"}`);
 
-      if (step.scored) failedInARow = failed(turns[turns.length - 1]) ? failedInARow + 1 : 0;
-      if (failedInARow === kMaxFailedInARow) throw new SessionLostError("three steps in a row failed");
+      unansweredInARow = step.scored && unanswered(turns) ? unansweredInARow + 1 : 0;
+      if (unansweredInARow === kMaxUnansweredInARow && !flags.length) {
+        if (!keep) throw new SessionLostError(kOutage);
+        flags.push(`kept after a retry, although ${kOutage}`);
+        deps.log(`Run ${run}: keeping the retry, although ${kOutage}`);
+      }
     }
 
-    return summarizeRun(run, results, await session.messages());
+    return summarizeRun(run, results, await session.messages(), flags);
   } finally {
     // A lost session may not close cleanly, and that must not hide why the run ended.
     await session.close().catch(() => deps.log(`Run ${run}: the session did not close cleanly`));
   }
 }
 
-export async function runAll(runs: number, deps: RunDeps): Promise<RunResult[]> {
-  const results: RunResult[] = [];
-  for (let run = 1; run <= runs; run++) {
+export async function runAll(
+  runsRequested: number, deps: RunDeps
+): Promise<{ runs: RunResult[]; discarded: DiscardedAttempt[] }> {
+  const runs: RunResult[] = [];
+  const discarded: DiscardedAttempt[] = [];
+  for (let run = 1; run <= runsRequested; run++) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        results.push(await runOnce(run, deps));
+        // Failures that a retry does not clear may be DAVAI's own, so the second attempt keeps them.
+        runs.push(await runOnce(run, deps, attempt === 2));
         break;
       } catch (error) {
+        discarded.push({ run, reason: messageOf(error) });
         if (!(error instanceof SessionLostError)) {
           // Not a fault a retry is known to clear; the runs already paid for are still returned.
           deps.log(`Run ${run}: failed, stopping (${messageOf(error)})`);
-          return results;
+          return { runs, discarded };
         }
         const next = attempt === 1 ? "retrying" : "dropping the run";
         deps.log(`Run ${run}: session lost, ${next} (${messageOf(error)})`);
       }
     }
   }
-  return results;
+  return { runs, discarded };
 }

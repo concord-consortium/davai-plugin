@@ -9,7 +9,7 @@ import { JudgeAnswers, TurnKind, TurnRecord } from "./types";
 
 const turn = (prompt: string, reply: string, kind: TurnKind = "scripted"): TurnRecord => ({
   kind, prompt, reply, firstTokenMs: 1, completedMs: 2, costUsd: 0, inputTokens: 0, outputTokens: 0,
-  toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [], errored: false, timedOut: false
+  toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [], backendAnswered: true, errored: false, timedOut: false
 });
 
 const answers = (a: Partial<JudgeAnswers>) => ({ rightThing: 5, followedRules: 4, numbersSupported: null, interpretation: 3, formatting: null, ...a });

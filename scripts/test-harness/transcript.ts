@@ -73,6 +73,7 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     // Only these mean the turn itself died. DAVAI is told about a failed tool call and can go on, and
     // a lost tool output ends up as a failed submit too.
     errored: messages[messages.length - 1] === kErrorReply || contents("Failed to handle message submit").length > 0,
+    backendAnswered: usages.length > 0 || contents("Begin response time").length > 0,
     timedOut
   };
 }

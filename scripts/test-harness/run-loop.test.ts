@@ -219,6 +219,12 @@ describe("run loop", () => {
     expect(judgedFor(judged, 3)).toBe("");
   });
 
+  const kUsage: [string, string] = ["Token usage", JSON.stringify({ input_tokens: 5, output_tokens: 1 })];
+
+  // Failed turns the backend never answered.
+  const unansweredAt = (...numbers: number[]) => (text: string): Canned =>
+    numbers.includes(stepTexts.indexOf(text) + 1) ? kFailedTurn : {};
+
   const failingAt = (...numbers: number[]) => (text: string): Canned => {
     const number = stepTexts.indexOf(text) + 1;
     if (!numbers.includes(number)) return {};
@@ -232,15 +238,69 @@ describe("run loop", () => {
     expect(result.steps.filter(step => step.quality === 1).map(step => step.step)).toEqual([2, 3, 5, 6, 8]);
   });
 
-  it("is lost when three steps in a row fail, and retries", async () => {
-    const outage = new FakeSession(failingAt(4, 5, 6));
+  const kOutage = "three steps in a row failed with no answer from the backend";
+
+  it("is lost when three steps in a row fail unanswered, and retries", async () => {
+    const outage = new FakeSession(unansweredAt(4, 5, 6));
     const { deps, lines } = setup([outage, new FakeSession()]);
-    const results = await runAll(1, deps);
+    const { runs, discarded } = await runAll(1, deps);
 
     expect(outage.sent).toEqual(stepTexts.slice(0, 6));
     expect(outage.closed).toBe(true);
-    expect(results).toHaveLength(1);
-    expect(lines).toContain("Run 1: session lost, retrying (three steps in a row failed)");
+    expect(runs).toHaveLength(1);
+    expect(runs[0].flags).toEqual([]);
+    expect(discarded).toEqual([{ run: 1, reason: kOutage }]);
+    expect(lines).toContain(`Run 1: session lost, retrying (${kOutage})`);
+  });
+
+  const failedAfter = (event: [string, string]): Canned =>
+    ({ ...kFailedTurn, events: [event, ...(kFailedTurn.events ?? [])] });
+
+  it.each<[string, Canned]>([
+    ["after the model answered", failedAfter(kUsage)],
+    ["after its first words", failedAfter(["Begin response time", "1.00 s"])],
+    ["by running out of time", { throws: new TimeoutError() }]
+  ])("scores steps that fail %s, however many in a row", async (_, failure) => {
+    const session = new FakeSession(text => stepTexts.indexOf(text) + 1 >= 4 ? failure : {});
+    const { deps, opened } = setup([session]);
+    const { runs, discarded } = await runAll(1, deps);
+
+    expect(opened()).toBe(1);
+    expect(runs[0].steps).toHaveLength(15);
+    expect(runs[0].steps.slice(3, 14).every(step => step.quality === 1 && step.completed === false)).toBe(true);
+    expect(discarded).toEqual([]);
+  });
+
+  it("scores a step whose stock reply went unanswered when its first turn was answered", async () => {
+    const session = new FakeSession(text => text === kStockReply ? kFailedTurn : { events: [kUsage] });
+    const { deps, opened } = setup([session], { asked: () => true });
+    const { runs } = await runAll(1, deps);
+    expect(opened()).toBe(1);
+    expect(runs[0].steps.filter(step => step.quality === 1)).toHaveLength(14);
+  });
+
+  it("keeps the retry when it fails the same way, scored to the end and flagged", async () => {
+    const retry = new FakeSession(unansweredAt(4, 5, 6));
+    const { deps, lines, opened } = setup([new FakeSession(unansweredAt(4, 5, 6)), retry]);
+    const { runs, discarded } = await runAll(1, deps);
+
+    expect(opened()).toBe(2);
+    expect(retry.sent).toEqual(stepTexts);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].steps.filter(step => step.quality === 1).map(step => step.step)).toEqual([4, 5, 6]);
+    expect(runs[0].steps[4]).toMatchObject({ completed: false, judgeReason: "DAVAI returned an error" });
+    expect(runs[0].flags).toEqual([`kept after a retry, although ${kOutage}`]);
+    expect(discarded).toEqual([{ run: 1, reason: kOutage }]);
+    expect(lines).toContain(`Run 1: keeping the retry, although ${kOutage}`);
+  });
+
+  it("drops a retry whose page is lost, whatever happened before", async () => {
+    const crash = new FakeSession(text => text === stepTexts[8]
+      ? { throws: new SessionLostError("The page crashed") } : unansweredAt(4, 5, 6)(text));
+    const { deps } = setup([new FakeSession(unansweredAt(4, 5, 6)), crash]);
+    expect(await runAll(1, deps)).toEqual({
+      runs: [], discarded: [{ run: 1, reason: kOutage }, { run: 1, reason: "The page crashed" }]
+    });
   });
 
   it("shows the judge the data sent in earlier steps and the template for the graph described", async () => {
@@ -260,24 +320,26 @@ describe("run loop", () => {
   });
 
   it("retries a lost session once", async () => {
-    const lost = new FakeSession(() => ({ throws: new SessionLostError() }));
+    const lost = new FakeSession(() => ({ throws: new SessionLostError("The page crashed") }));
     const good = new FakeSession();
     const { deps, opened } = setup([lost, good]);
-    const results = await runAll(1, deps);
+    const { runs, discarded } = await runAll(1, deps);
 
     expect(opened()).toBe(2);
-    expect(results.map(result => result.run)).toEqual([1]);
+    expect(runs.map(result => result.run)).toEqual([1]);
+    expect(discarded).toEqual([{ run: 1, reason: "The page crashed" }]);
     expect([lost.closed, good.closed]).toEqual([true, true]);
   });
 
   it("drops a run after a second loss and goes on to the next", async () => {
-    const lose = () => new FakeSession(() => ({ throws: new SessionLostError() }));
+    const lose = () => new FakeSession(() => ({ throws: new SessionLostError("The page crashed") }));
     const sessions = [lose(), lose(), new FakeSession()];
     const { deps, opened } = setup(sessions);
-    const results = await runAll(2, deps);
+    const { runs, discarded } = await runAll(2, deps);
 
     expect(opened()).toBe(3);
-    expect(results.map(result => result.run)).toEqual([2]);
+    expect(runs.map(result => result.run)).toEqual([2]);
+    expect(discarded).toEqual([{ run: 1, reason: "The page crashed" }, { run: 1, reason: "The page crashed" }]);
     expect(sessions.every(session => session.closed)).toBe(true);
   });
 
@@ -305,9 +367,10 @@ describe("run loop", () => {
   it("keeps the finished runs and starts no more after another kind of error", async () => {
     const broken = new FakeSession(() => ({ throws: new Error("unexpected") }));
     const { deps, lines, opened } = setup([new FakeSession(), broken, new FakeSession()]);
-    const results = await runAll(3, deps);
+    const { runs, discarded } = await runAll(3, deps);
 
-    expect(results.map(result => result.run)).toEqual([1]);
+    expect(runs.map(result => result.run)).toEqual([1]);
+    expect(discarded).toEqual([{ run: 2, reason: "unexpected" }]);
     expect(opened()).toBe(2);
     expect(broken.closed).toBe(true);
     expect(lines[lines.length - 1]).toBe("Run 2: failed, stopping (unexpected)");

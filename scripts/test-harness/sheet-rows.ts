@@ -11,8 +11,8 @@ const scoredSteps = steps.filter(step => step.scored);
 
 export const summaryHeader: string[] = [
   "Execution", "Date", "Model", "Effort", "Plugin", "Backend", "Image tag", "Instructions source",
-  "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Mean cost ($)",
-  "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
+  "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Runs discarded",
+  "Mean cost ($)", "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
   `Steps completed (of ${scoredSteps.length})`, "Quality (1-5)", "Stock replies",
   ...scoredSteps.flatMap(({ step }) => [`S${step} quality`, `S${step} lowest`, `S${step} completed (of runs)`])
 ];
@@ -56,8 +56,11 @@ export function summaryRow(result: ExecutionResult): Cell[] {
       return [rounded(found?.meanQuality), rounded(found?.lowestQuality), found?.runsCompleted ?? ""];
     })
   ];
+  // Results from before discarded attempts were recorded have no list of them.
+  const discarded = result.discarded?.length ?? 0;
   // With no finished run there is nothing to measure, and a zero would read as a measurement.
-  return [...identity, runs.length, ...(runs.length ? measurements : measurements.map(() => ""))].map(notFormula);
+  const measured = runs.length ? measurements : measurements.map(() => "");
+  return [...identity, runs.length, discarded, ...measured].map(notFormula);
 }
 
 const stepOf = (run: RunResult, number: number) => run.steps.find(step => step.step === number);

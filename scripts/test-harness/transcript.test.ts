@@ -101,6 +101,14 @@ describe("errored", () => {
   });
 });
 
+it("says whether the backend answered", () => {
+  const answered = (...entries: ReturnType<typeof e>[]) =>
+    turnFromEntries("scripted", "x", [...entries, e("DAVAI", "", kErrorReply)], false).backendAnswered;
+  expect(answered(e("Debug Log", "Failed to handle message submit", "{}"))).toBe(false);
+  expect(answered(e("Debug Log", "Token usage", "{}"))).toBe(true);
+  expect(answered(e("Debug Log", "Begin response time", "1.00 s"))).toBe(true);
+});
+
 it("gives each tool call the output that answered it", () => {
   const call = (event: string, type: string, request: object) =>
     e("Debug Log", event, JSON.stringify({ status: "requires_action", type, request }));

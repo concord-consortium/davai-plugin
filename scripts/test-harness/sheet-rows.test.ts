@@ -16,7 +16,7 @@ const meta: ExecutionMeta = {
 const turn = (kind: TurnKind, overrides: Partial<TurnRecord> = {}): TurnRecord => ({
   kind, prompt: "p", reply: "r", firstTokenMs: 1234, completedMs: 2000, costUsd: 0.001, inputTokens: 100,
   outputTokens: 10, toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [],
-  errored: false, timedOut: false, ...overrides
+  backendAnswered: true, errored: false, timedOut: false, ...overrides
 });
 
 const step = (number: number, overrides: Partial<StepResult> = {}): StepResult => {
@@ -50,8 +50,8 @@ describe("headers", () => {
   it("puts the summary columns in the decided order", () => {
     expect(summaryHeader).toEqual([
       "Execution", "Date", "Model", "Effort", "Plugin", "Backend", "Image tag", "Instructions source",
-      "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Mean cost ($)",
-      "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
+      "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Runs discarded",
+      "Mean cost ($)", "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
       "Steps completed (of 14)", "Quality (1-5)", "Stock replies",
       ...perStepNames(1, 14, ["quality", "lowest", "completed (of runs)"])
     ]);
@@ -107,6 +107,13 @@ describe("rows", () => {
     expect(runCell(result, "S15 first token (s)")).toBe(1.23);
   });
 
+  it("count the discarded attempts, and none in results from before they were recorded", () => {
+    const discarded = [{ run: 1, reason: "The page crashed" }, { run: 1, reason: "The page crashed" }];
+    expect(summaryCell({ ...execution(), discarded }, "Runs discarded")).toBe(2);
+    const { discarded: _, ...old } = execution();
+    expect(summaryCell(old as ExecutionResult, "Runs discarded")).toBe(0);
+  });
+
   it("report each scored step", () => {
     const result = execution({ 2: { completed: false, quality: null } }, 2);
     expect(summaryCell(result, "S1 quality")).toBe(4.25);
@@ -138,7 +145,8 @@ describe("rows", () => {
     expect(row).toHaveLength(summaryHeader.length);
     expect(row.slice(0, 12).every(cell => cell !== "")).toBe(true);
     expect(summaryCell(result, "Runs")).toBe(0);
-    expect(row.slice(13).every(cell => cell === "")).toBe(true);
+    expect(summaryCell(result, "Runs discarded")).toBe(0);
+    expect(row.slice(14).every(cell => cell === "")).toBe(true);
     expect(runRows(result)).toEqual([]);
     expect(transcriptColumns(result)).toEqual([]);
   });

@@ -8,7 +8,7 @@ interface StepOptions extends TurnOptions {
 
 const turn = (kind: TurnKind, { firstTokenMs = 1000, costUsd = 0.01 }: TurnOptions): TurnRecord => ({
   kind, prompt: "p", reply: "r", firstTokenMs, completedMs: null, costUsd, inputTokens: 100, outputTokens: 10,
-  toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [], errored: false, timedOut: false
+  toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [], backendAnswered: true, errored: false, timedOut: false
 });
 
 const step = (n: number, options: StepOptions): StepResult => {
@@ -55,6 +55,13 @@ it("leaves a step with no timing out of the timing numbers and counts it", () =>
 
 it("reports cost as unknown for the run when any counted turn has no price", () => {
   expect(summarizeRun(1, [step(1, { costUsd: 0.01 }), step(2, { costUsd: null })]).costUsd).toBeNull();
+});
+
+it("carries a run's flags and the discarded attempts into the results", () => {
+  const run = summarizeRun(2, [step(1, {})], [], ["kept"]);
+  expect(run.flags).toEqual(["kept"]);
+  const discarded = [{ run: 1, reason: "The page crashed" }];
+  expect(summarizeExecution(meta, [run], 2, discarded)).toMatchObject({ discarded, runsRequested: 2 });
 });
 
 it("combines runs: mean cost, pooled timing, per-step mean and lowest", () => {
