@@ -80,6 +80,26 @@ The **frontend** and the **backend** deploy through independent paths, and a rel
 
 If you tag before promoting, the released frontend talks to an older backend. See [docs/deploy.md](docs/deploy.md) for the details.
 
+## Test harness
+
+The harness in [`scripts/test-harness`](scripts/test-harness) measures how DAVAI behaves, so that models and versions of its instructions can be compared. It sends a fixed 15-step conversation to DAVAI in CODAP, several times over, and records cost, time to first token, steps completed and a quality score from a judge model.
+
+```bash
+npm run test:harness -- [--model <id>] [--effort <level>] [--plugin <url>] [--runs 1-5] [--headless]
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--model` | A model id from `llmList` in [`src/app-config.json`](src/app-config.json) | `claude-haiku-5-5` |
+| `--effort` | Thinking level | the model's default |
+| `--plugin` | URL of the plugin build to test | the local checkout |
+| `--runs` | How many times to run the conversation | 3 |
+| `--headless` | Hide the browser window, which can distort timing | off |
+
+By default it runs the plugin from your local checkout (starting `npm start` if nothing is on port 8080) against the deployed **staging** backend; it deploys nothing. It needs `ANTHROPIC_API_KEY` in `backend/.env`, and a current AWS sign-in for the `agentcore` profile to record which backend version it tested. Without the sign-in, the judge grades against the instructions in your working tree.
+
+Results go to `test-harness-results/` (gitignored).
+
 ## Configuration Settings
 
 Configuration settings control various aspects of the application's behavior and appearance. Access to the configuration settings is provided by `AppConfigContext` via the `useAppConfigContext` hook.
