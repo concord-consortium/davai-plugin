@@ -84,6 +84,15 @@ describe("judge", () => {
     expect(client.calls[0].user).toContain("Done.");
   });
 
+  it("tells the helper to ignore closing invitations, with an example of each answer", async () => {
+    const client = fake({ ok: true, value: { asked: true } });
+    expect(await askedInsteadOfActing(client, "step", "reply")).toBe(true);
+    const { system } = client.calls[0];
+    expect(system).toContain("did not carry out the request");
+    expect(system).toMatch(/false .*Ideas to Explore.*What would you like to try\?/s);
+    expect(system).toMatch(/Example of true:.*Example of false:/s);
+  });
+
   it("carries on without a stock reply when the helper call fails", async () => {
     expect(await askedInsteadOfActing(fake({ ok: false, reason: "refusal" }), "step", "reply")).toBe(false);
   });

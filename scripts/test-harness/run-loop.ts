@@ -41,14 +41,21 @@ async function codapState(session: DavaiSession): Promise<CodapState> {
 
 const failed = (turn: TurnRecord) => turn.errored || turn.timedOut;
 
-async function converse(session: DavaiSession, step: StepDefinition, client: ModelClient) {
+async function converse(
+  session: DavaiSession, step: StepDefinition, client: ModelClient, before: CodapState, first: CodapState
+) {
   const turns = [await sendTurn(session, "scripted", step.text)];
   let stockReplyUsed = false;
+  let after: CodapState;
 
   if (step.scored) {
-    if (!failed(turns[0]) && await askedInsteadOfActing(client, step.text, turns[0].reply)) {
+    after = await codapState(session);
+    // A completed step needs no answer: a question its reply ends with only offers what to do next.
+    if (!failed(turns[0]) && !step.completed({ turns, before, after, first })
+        && await askedInsteadOfActing(client, step.text, turns[0].reply)) {
       turns.push(await sendTurn(session, "stock", kStockReply));
       stockReplyUsed = true;
+      after = await codapState(session);
     }
   } else {
     // The unscored step is explored instead: a model plays the student for a few more turns.
@@ -57,9 +64,10 @@ async function converse(session: DavaiSession, step: StepDefinition, client: Mod
       if (message === null) break;
       turns.push(await sendTurn(session, "followup", message));
     }
+    after = await codapState(session);
   }
 
-  return { turns, stockReplyUsed };
+  return { turns, stockReplyUsed, after };
 }
 
 const graphTypeOf = (turns: TurnRecord[]): string | null => {
@@ -100,8 +108,7 @@ export async function runOnce(run: number, deps: RunDeps): Promise<RunResult> {
     for (const step of steps) {
       const before = await codapState(session);
       first ??= before;
-      const { turns, stockReplyUsed } = await converse(session, step, deps.client);
-      const after = await codapState(session);
+      const { turns, stockReplyUsed, after } = await converse(session, step, deps.client, before, first);
       const completed = step.scored ? step.completed({ turns, before, after, first }) : null;
       const graded = await grade(step, turns, [...earlier], deps);
       earlier.push(...evidenceFromTurns(turns));

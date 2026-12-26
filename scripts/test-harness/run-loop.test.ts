@@ -40,11 +40,15 @@ interface Script { asked?: (user: string) => boolean; followups?: (string | null
 
 const fakeClient = ({ asked = () => false, followups = [] }: Script = {}) => {
   const judged: string[] = [];
+  const consulted: string[] = [];
   const students: string[] = [];
   const client: ModelClient = {
     async complete({ schema, user }) {
       const properties = (schema as any).properties;
-      if (properties.asked) return { ok: true, value: { asked: asked(user) } };
+      if (properties.asked) {
+        consulted.push(user);
+        return { ok: true, value: { asked: asked(user) } };
+      }
       if (properties.done) {
         students.push(user);
         const message = followups.shift() ?? null;
@@ -57,7 +61,7 @@ const fakeClient = ({ asked = () => false, followups = [] }: Script = {}) => {
       };
     }
   };
-  return { client, judged, students };
+  return { client, judged, consulted, students };
 };
 
 const instructions: InstructionSet = {
@@ -118,6 +122,35 @@ describe("run loop", () => {
     expect(result.steps[1].turns.map(turn => turn.kind)).toEqual(["scripted", "stock"]);
     expect(result.steps[14].stockReplyUsed).toBe(false);
     expect(result.stockReplies).toBe(1);
+  });
+
+  it("does not answer the question a completed step's reply ends with, or ask the helper about it", async () => {
+    const reply = "Here are some ideas to explore. What would you like to try?";
+    const session = new FakeSession(() => ({ reply }));
+    const { deps, consulted } = setup([session], { asked: () => true });
+    const result = await runOnce(1, deps);
+
+    // Steps 10 and 14 are completed by any reply.
+    for (const number of [10, 14]) {
+      expect(result.steps[number - 1]).toMatchObject({ completed: true, stockReplyUsed: false });
+      expect(result.steps[number - 1].turns).toHaveLength(1);
+      expect(consulted.some(user => user.includes(`<request>\n${stepTexts[number - 1]}\n</request>`))).toBe(false);
+    }
+    expect(result.steps[1]).toMatchObject({ completed: false, stockReplyUsed: true });
+    expect(result.steps[1].turns).toHaveLength(2);
+    expect(consulted).toHaveLength(12);
+  });
+
+  it("reads CODAP's state again only after a stock reply", async () => {
+    const states = async (asked: boolean) => {
+      const session = new FakeSession();
+      const requests = jest.spyOn(session, "codapRequest");
+      const { deps } = setup([session], { asked: user => asked && user.includes(stepTexts[1]) });
+      await runOnce(1, deps);
+      return requests.mock.calls.filter(([request]) => request.resource === "componentList").length;
+    };
+    expect(await states(false)).toBe(30);
+    expect(await states(true)).toBe(31);
   });
 
   it("sends up to three follow-ups for step 15", async () => {
