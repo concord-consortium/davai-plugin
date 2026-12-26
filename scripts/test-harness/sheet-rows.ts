@@ -13,8 +13,9 @@ const scoredSteps = steps.filter(step => step.scored);
 export const summaryHeader: string[] = [
   "Execution", "Date", "Model", "Effort", "Plugin", "Backend", "Image tag", "Instructions source",
   "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Runs discarded",
-  "Mean cost ($)", "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
-  "Steps not graded", `Steps completed (of ${scoredSteps.length})`, "Quality (1-5)", "Stock replies",
+  // The four measures to compare executions by come first, together.
+  "Mean cost ($)", "Mean time to first token (s)", "Median time to first token (s)", "Quality (1-5)",
+  "Steps without timing", "Steps not graded", `Steps completed (of ${scoredSteps.length})`, "Stock replies",
   ...scoredSteps.flatMap(({ step }) => [`S${step} quality`, `S${step} lowest`, `S${step} completed (of runs)`])
 ];
 
@@ -51,7 +52,7 @@ export function summaryRow(result: ExecutionResult): Cell[] {
   ];
   const measurements = [
     cost(result.meanCostUsd), seconds(result.meanFirstTokenMs), seconds(result.medianFirstTokenMs),
-    result.stepsWithoutTiming, result.stepsNotGraded ?? 0, rounded(result.stepsCompleted), rounded(result.quality),
+    rounded(result.quality), result.stepsWithoutTiming, result.stepsNotGraded ?? 0, rounded(result.stepsCompleted),
     result.stockReplies,
     ...scoredSteps.flatMap(({ step }) => {
       const found = perStep.find(entry => entry.step === step);

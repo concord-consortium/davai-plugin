@@ -51,8 +51,8 @@ describe("headers", () => {
     expect(summaryHeader).toEqual([
       "Execution", "Date", "Model", "Effort", "Plugin", "Backend", "Image tag", "Instructions source",
       "Instructions hash", "Judge model", "Rubric version", "Checks version", "Runs", "Runs discarded",
-      "Mean cost ($)", "Mean time to first token (s)", "Median time to first token (s)", "Steps without timing",
-      "Steps not graded", "Steps completed (of 14)", "Quality (1-5)", "Stock replies",
+      "Mean cost ($)", "Mean time to first token (s)", "Median time to first token (s)", "Quality (1-5)",
+      "Steps without timing", "Steps not graded", "Steps completed (of 14)", "Stock replies",
       ...perStepNames(1, 14, ["quality", "lowest", "completed (of runs)"])
     ]);
   });
@@ -137,8 +137,8 @@ describe("rows", () => {
 
     expect(summaryRow(result)).toEqual([
       meta.id, "2026-12-26 13:07", "claude-haiku-5-5", "medium", "http://localhost:8080/", "staging",
-      "20261225-cc0f22e", "deployed commit", "189517db", "claude-opus-5-6", 21, 22, 1, 3, 0.5678, 31, 32, 33, 34,
-      35, 36, 37,
+      "20261225-cc0f22e", "deployed commit", "189517db", "claude-opus-5-6", 21, 22, 1, 3, 0.5678, 31, 32, 36, 33,
+      34, 35, 37,
       ...scoredNumbers.flatMap(number => [300 + number, 400 + number, 500 + number])
     ]);
     expect(runRows(result)).toEqual([[
