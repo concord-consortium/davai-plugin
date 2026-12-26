@@ -3,14 +3,16 @@ import medianUrl from "../assets/audio/median.mp3";
 import sdLowerUrl from "../assets/audio/sd-lower.mp3";
 import sdUpperUrl from "../assets/audio/sd-upper.mp3";
 import endUrl from "../assets/audio/end.mp3";
+import startUrl from "../assets/audio/start.mp3";
 
-export type CueLabel = "mean" | "median" | "SD lower" | "SD upper" | "end";
+export type CueLabel = "mean" | "median" | "SD lower" | "SD upper" | "start" | "end";
 
 const cueUrls: Record<CueLabel, string> = {
   "mean": meanUrl,
   "median": medianUrl,
   "SD lower": sdLowerUrl,
   "SD upper": sdUpperUrl,
+  "start": startUrl,
   "end": endUrl,
 };
 
@@ -18,7 +20,7 @@ let audioContext: AudioContext | null = null;
 let gainNode: GainNode | null = null;
 let buffers: Map<CueLabel, AudioBuffer> | null = null;
 let loadPromise: Promise<void> | null = null;
-const activeSources = new Set<AudioBufferSourceNode>();
+const activeSources = new Map<AudioBufferSourceNode, CueLabel>();
 
 /**
  * Creates the AudioContext and decodes all MP3 cue files into AudioBuffers.
@@ -79,10 +81,10 @@ export async function loadCueBuffers(): Promise<void> {
 }
 
 /**
- * Plays the MP3 clip for the given cue label immediately.
+ * Plays the MP3 clip for the given cue label, immediately or after `delaySeconds`.
  * Silent no-op if buffers haven't loaded or the label has no buffer.
  */
-export function playCue(label: CueLabel): void {
+export function playCue(label: CueLabel, delaySeconds = 0): void {
   if (!audioContext || !gainNode || !buffers) return;
   const buffer = buffers.get(label);
   if (!buffer) return;
@@ -91,19 +93,23 @@ export function playCue(label: CueLabel): void {
   source.buffer = buffer;
   source.connect(gainNode);
 
-  activeSources.add(source);
+  activeSources.set(source, label);
   source.onended = () => {
     activeSources.delete(source);
   };
 
-  source.start();
+  if (delaySeconds > 0) {
+    source.start(audioContext.currentTime + delaySeconds);
+  } else {
+    source.start();
+  }
 }
 
 /**
  * Stops all currently-playing cue clips.
  */
 export function cancelAllCues(): void {
-  for (const source of activeSources) {
+  for (const source of activeSources.keys()) {
     try {
       source.stop();
     } catch {
@@ -111,6 +117,21 @@ export function cancelAllCues(): void {
     }
   }
   activeSources.clear();
+}
+
+/**
+ * Stops the clips for one cue label, whether playing or still waiting to start.
+ */
+export function cancelCue(label: CueLabel): void {
+  for (const [source, sourceLabel] of activeSources) {
+    if (sourceLabel !== label) continue;
+    try {
+      source.stop();
+    } catch {
+      // Already stopped
+    }
+    activeSources.delete(source);
+  }
 }
 
 /**
