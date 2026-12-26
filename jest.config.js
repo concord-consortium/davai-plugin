@@ -44,7 +44,7 @@ const transpileModules = [
   "vfile-message"
 ];
 
-module.exports = {
+const sharedConfig = {
   preset: "ts-jest/presets/js-with-ts",
   setupFilesAfterEnv: ["<rootDir>/src/test/setupTests.ts"],
   testEnvironment: "jsdom",
@@ -68,4 +68,24 @@ module.exports = {
     "react-markdown": "<rootDir>/node_modules/react-markdown/index.js"
   },
   moduleFileExtensions: ["ts", "tsx", "js", "jsx", "json"]
+};
+
+// The test harness runs in Node, not a browser, and the Anthropic SDK does not load under jsdom.
+const harnessDir = "<rootDir>/scripts/test-harness/";
+
+module.exports = {
+  projects: [
+    {
+      ...sharedConfig,
+      displayName: "app",
+      testPathIgnorePatterns: [...sharedConfig.testPathIgnorePatterns, harnessDir]
+    },
+    {
+      ...sharedConfig,
+      displayName: "harness",
+      testEnvironment: "node",
+      setupFilesAfterEnv: [],
+      roots: [harnessDir]
+    }
+  ]
 };

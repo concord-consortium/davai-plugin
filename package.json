@@ -12,7 +12,7 @@
     "build:webpack": "webpack --mode production",
     "build:top-test": "cross-env DEPLOY_PATH=specific/release/ webpack --mode production --output-path top-test/specific/release && cp top-test/specific/release/index-top.html top-test/",
     "gen:config-docs": "tsx ./scripts/generate-config-docs.ts",
-    "lint": "eslint \"./src/**/*.{js,jsx,ts,tsx}\" \"./cypress/**/*.{js,jsx,ts,tsx}\"",
+    "lint": "eslint \"./src/**/*.{js,jsx,ts,tsx}\" \"./cypress/**/*.{js,jsx,ts,tsx}\" \"./scripts/test-harness/**/*.ts\"",
     "lint:build": "eslint -c \".eslintrc.build.js\" \"./src/**/*.{js,jsx,ts,tsx}\" \"./cypress/**/*.{js,jsx,ts,tsx}\"",
     "lint:fix": "eslint --fix \"./src/**/*.{js,jsx,ts,tsx}\" \"./cypress/**/*.{js,jsx,ts,tsx}\"",
     "lint:style": "eslint -c \".eslintrc.style.js\" \"./src/**/*.{js,jsx,ts,tsx}\" \"./cypress/**/*.{js,jsx,ts,tsx}\"",
@@ -28,6 +28,7 @@
     "test:cypress:open": "cypress open",
     "test:coverage:cypress:open": "cypress open --env coverage=true",
     "test:full": "npm-run-all test test:cypress",
+    "test:harness": "tsx scripts/test-harness/run.ts",
     "strings:pull": "node bin/pull-strings.js --prefix=DG.plugin --out=./src/strings.json",
     "sync:assistant-settings": "node --loader ts-node/esm \"./ai-assistant-settings/scripts/sync-settings.mts\""
   },
@@ -47,6 +48,7 @@
     "report-dir": "coverage-cypress"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@cypress/code-coverage": "^3.10.6",
     "@cypress/webpack-preprocessor": "^5.17.1",
     "@istanbuljs/nyc-config-typescript": "^1.0.2",
@@ -88,6 +90,7 @@
     "jest-environment-jsdom": "^29.5.0",
     "mini-css-extract-plugin": "^2.7.6",
     "npm-run-all": "^4.1.5",
+    "playwright": "^1.66.1",
     "postcss-loader": "^7.3.2",
     "sass": "^1.62.1",
     "sass-loader": "^16.0.3",

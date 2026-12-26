@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "jest", "@types/dom-speech-recognition"]
+  },
+  "include": ["./**/*", "../../src/utils/model-pricing.ts", "../../src/utils/utils.ts"]
+}
