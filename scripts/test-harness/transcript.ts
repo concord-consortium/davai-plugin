@@ -51,7 +51,12 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     .map(entry => entry.content);
 
   const usages = contents("Token usage").map(content => parseJson(content) ?? {});
-  const priced = usages.every(usage => typeof usage.estCost === "number");
+  // The plugin writes the error reply itself, so only other output shows that a model ran. Output with
+  // no usage recorded was paid for at a price the transcript does not hold.
+  const toolCalls = toolCallsFrom(entries);
+  const modelRan = toolCalls.length > 0 || contents("Begin response time").length > 0 ||
+    messages.some(message => message !== kErrorReply);
+  const priced = usages.every(usage => typeof usage.estCost === "number") && (usages.length > 0 || !modelRan);
   const total = (key: string) => usages.reduce((sum, usage) => sum + (usage[key] ?? 0), 0);
 
   const completed = contents("Completed response time");
@@ -76,7 +81,7 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     costUsd: priced ? total("estCost") : null,
     inputTokens: total("input_tokens"),
     outputTokens: total("output_tokens"),
-    toolCalls: toolCallsFrom(entries),
+    toolCalls,
     codapRequests: contents("Request sent to CODAP").map(parseJson).filter(request => request !== null),
     codapResponses: contents("Response from CODAP").map(parseOrKeep),
     datasetSummary: contents("Dataset summary generated")[0] ?? null,

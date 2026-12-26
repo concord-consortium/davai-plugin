@@ -81,7 +81,8 @@ export async function loadInstructions(commit: string | null, repoRoot: string):
 export function instructionsForStep(set: InstructionSet, describes: null | "dataset" | "graph", graphType: string | null): string {
   const join = (...parts: string[]) => parts.filter(part => part !== "").join("\n\n");
   if (describes === null) return join(set.behavior, set.sharedRules);
-  if (describes === "dataset") return join(set.sharedRules, set.templates.dataset);
   const type = kGraphTypes.find(known => known === graphType);
-  return join(set.sharedRules, type ? set.templates[type] : "");
+  const template = describes === "dataset" ? set.templates.dataset : type ? set.templates[type] : "";
+  // Before the description rules had sections of their own, they were part of the behaviour sections.
+  return join(set.sharedRules, template) || set.behavior;
 }

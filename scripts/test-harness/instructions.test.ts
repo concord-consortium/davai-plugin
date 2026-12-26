@@ -17,6 +17,16 @@ it("gives a describe step the shared rules and the matching template only", () =
   expect(instructionsForStep(set, "graph", null)).toBe("S");
 });
 
+it("gives a describe step the behaviour sections when the commit predates the description rules", () => {
+  const old: InstructionSet = {
+    behavior: "B", sharedRules: "",
+    templates: { dataset: "", dotPlot: "", splitDotPlot: "", categorical: "", scatterPlot: "" }
+  };
+  expect(instructionsForStep(old, "graph", "scatterPlot")).toBe("B");
+  expect(instructionsForStep(old, "dataset", null)).toBe("B");
+  expect(instructionsForStep(old, null, null)).toBe("B");
+});
+
 it("gives any other step the behaviour sections and the shared rules", () => {
   expect(instructionsForStep(set, null, null)).toBe("B\n\nS");
 });

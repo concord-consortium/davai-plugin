@@ -170,3 +170,25 @@ it("keeps what CODAP sent back, parsed when it can be", () => {
     e("DAVAI", "", "ok")], false);
   expect(turn.codapResponses).toEqual([{ success: true, values: { mean: 13.2 } }, "not json"]);
 });
+
+describe("a turn with no usage recorded", () => {
+  it("has unknown cost when DAVAI wrote a reply", () => {
+    const turn = turnFromEntries("scripted", "x", [
+      e("Debug Log", "Begin response time", "2.00 s"), e("DAVAI", "", "Here is the answer.")], true);
+    expect(turn.costUsd).toBeNull();
+  });
+
+  it("has unknown cost when DAVAI called a tool", () => {
+    const turn = turnFromEntries("scripted", "x", [
+      e("Debug Log", "Response from server", JSON.stringify({ status: "requires_action", type: "create_request", request: { action: "get", resource: "dataContext" } })),
+      e("Debug Log", "Failed to handle message submit", "{}"), e("DAVAI", "", kErrorReply)], false);
+    expect(turn.costUsd).toBeNull();
+  });
+
+  it("costs nothing when the backend never responded", () => {
+    const turn = turnFromEntries("scripted", "x", [
+      e("Debug Log", "Failed to handle message submit", "{}"), e("DAVAI", "", kErrorReply)], false);
+    expect(turn.costUsd).toBe(0);
+    expect(turnFromEntries("scripted", "x", [], true).costUsd).toBe(0);
+  });
+});
