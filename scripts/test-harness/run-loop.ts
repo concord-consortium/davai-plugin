@@ -54,7 +54,8 @@ const unanswered = (turns: TurnRecord[]) => {
 };
 
 async function converse(
-  session: DavaiSession, step: StepDefinition, client: ModelClient, before: CodapState, first: CodapState
+  session: DavaiSession, step: StepDefinition, client: ModelClient, before: CodapState, first: CodapState,
+  log: (line: string) => void
 ) {
   const turns = [await sendTurn(session, "scripted", step.text)];
   let stockReplyUsed = false;
@@ -66,7 +67,8 @@ async function converse(
     // Where any reply completes the step, that says nothing about the question, so the helper decides.
     const mayNeedAnswer = step.repliedIsEnough || !step.completed({ turns, before, after, first });
     if (!failed(turns[0]) && mayNeedAnswer
-        && await askedInsteadOfActing(client, step.text, turns[0].reply)) {
+        && await askedInsteadOfActing(client, step.text, turns[0].reply,
+          reason => log(`could not tell whether DAVAI asked a question (${reason})`))) {
       turns.push(await sendTurn(session, "stock", kStockReply));
       stockReplyUsed = true;
       after = await codapState(session);
@@ -74,7 +76,8 @@ async function converse(
   } else {
     // The unscored step is explored instead: a model plays the student for a few more turns.
     while (turns.length <= kMaxFollowups && !failed(turns[turns.length - 1])) {
-      const message = await studentFollowup(client, turns.map(({ prompt, reply }) => ({ prompt, reply })));
+      const message = await studentFollowup(client, turns.map(({ prompt, reply }) => ({ prompt, reply })),
+        reason => log(`could not write the student's follow-up (${reason})`));
       if (message === null) break;
       turns.push(await sendTurn(session, "followup", message));
     }
@@ -125,7 +128,8 @@ export async function runOnce(run: number, deps: RunDeps, keep = false): Promise
     for (const step of steps) {
       const before = await codapState(session);
       first ??= before;
-      const { turns, stockReplyUsed, after } = await converse(session, step, deps.client, before, first);
+      const { turns, stockReplyUsed, after } = await converse(session, step, deps.client, before, first,
+        line => deps.log(`Run ${run} step ${step.step}: ${line}`));
       const completed = step.scored ? step.completed({ turns, before, after, first }) : null;
       const graded = await grade(step, turns, [...earlier], deps);
       earlier.push(...evidenceFromTurns(turns));

@@ -14,6 +14,8 @@ class FakeSession implements DavaiSession {
   sent: string[] = [];
   closed = false;
   graphOf: string | null = null;   // the attribute of the document's one graph
+  graphAgainst: string | null = null;
+  cases: Record<string, string>[] = [];
   private transcript: TranscriptEntry[] = [entry("DAVAI", "", "Hello")];
 
   constructor(private respond: (text: string) => Canned = () => ({}), private codapFails = false) {}
@@ -34,9 +36,13 @@ class FakeSession implements DavaiSession {
     if (request.resource === "componentList") {
       return { success: true, values: this.graphOf ? [{ id: 1, type: "graph" }] : [] };
     }
-    if (request.resource === "component[1]") return { success: true, values: { xAttributeName: this.graphOf } };
+    if (request.resource === "component[1]") return { success: true, values: { xAttributeName: this.graphOf, yAttributeName: this.graphAgainst } };
     if (request.resource === "component[1].adornmentList") return { success: true, values: [] };
-    return { success: true, values: { collections: [] } };
+    if (request.resource.endsWith("allCases")) {
+      return { success: true, values: { cases: this.cases.map((values, id) => ({ case: { id, values } })) } };
+    }
+    const attrs = Object.keys(this.cases[0] ?? {}).map(name => ({ name }));
+    return { success: true, values: { collections: attrs.length ? [{ name: "Cases", attrs }] : [] } };
   }
 
   async close() { this.closed = true; }
@@ -162,6 +168,44 @@ describe("run loop", () => {
     expect(result.steps[13]).toMatchObject({ completed: true, stockReplyUsed: true });
     expect(result.steps[13].turns.map(turn => turn.kind)).toEqual(["scripted", "stock"]);
     expect(result.stockReplies).toBe(1);
+  });
+
+  it("logs a failed helper call by step, without the reply", async () => {
+    const { deps, lines } = setup([new FakeSession(text => ({ reply: `SECRET ${text}` }))]);
+    const { complete } = deps.client;
+    deps.client = {
+      complete: async request => (request.schema as any).properties.reason
+        ? complete(request) : { ok: false, reason: "RateLimitError 429" }
+    };
+    await runOnce(1, deps);
+
+    expect(lines).toContain("Run 1 step 2: could not tell whether DAVAI asked a question (RateLimitError 429)");
+    expect(lines).toContain("Run 1 step 15: could not write the student's follow-up (RateLimitError 429)");
+    expect(lines.join("\n")).not.toContain("SECRET");
+  });
+
+  it("checks each step against CODAP's state after its send and at the start", async () => {
+    const session: FakeSession = new FakeSession(text => {
+      if (text === stepTexts[1]) session.graphOf = "LifeSpan";
+      if (text === stepTexts[5]) {
+        session.cases = session.cases.map((values, i) => ({ ...values, Pace: ["low", "medium", "high"][i] }));
+      }
+      if (text !== stepTexts[6]) return {};
+      // The category is new since the start, though not since the step before.
+      [session.graphOf, session.graphAgainst] = ["Mass", "Pace"];
+      return {
+        reply: "## Overview\nText.\n## Details\nMore.",
+        events: [["Request sent to CODAP", JSON.stringify({ action: "get", resource: "dataDisplay[1]" })]]
+      };
+    });
+    session.cases = ["10", "50", "110"].map(Speed => ({ Mass: "1", Speed }));
+    const { deps, consulted } = setup([session]);
+    const result = await runOnce(1, deps);
+
+    for (const number of [2, 6, 7]) {
+      expect(result.steps[number - 1].completed).toBe(true);
+      expect(consultedAbout(consulted, number)).toBe(false);
+    }
   });
 
   it("reads CODAP's state again only after a stock reply", async () => {

@@ -156,6 +156,9 @@ export async function judgeStep(
   return { answers, quality, reason, failed: false };
 }
 
+/** Told why a helper call failed. The caller goes on without its answer. */
+type OnFailure = (reason: string) => void;
+
 const kAskedSystem =
   "You are shown a request a student made to an assistant and the assistant's reply. Set asked to true only if " +
   "the assistant did not carry out the request and is asking the student for information it needs before it can, " +
@@ -169,7 +172,9 @@ const kAskedSystem =
   "Example of false: asked to describe a graph, it describes the graph and ends \"Ideas to Explore: add a mean " +
   "line, or hear the values. What would you like to try?\"";
 
-export async function askedInsteadOfActing(client: ModelClient, stepText: string, reply: string): Promise<boolean> {
+export async function askedInsteadOfActing(
+  client: ModelClient, stepText: string, reply: string, onFailure: OnFailure = () => undefined
+): Promise<boolean> {
   const result = await client.complete({
     model: kHelperModel,
     system: kAskedSystem,
@@ -177,6 +182,7 @@ export async function askedInsteadOfActing(client: ModelClient, stepText: string
     schema: objectSchema({ asked: { type: "boolean" } }),
     effort: "low"
   });
+  if (!result.ok) onFailure(result.reason);
   return result.ok && result.value.asked === true;
 }
 
@@ -188,7 +194,7 @@ const kStudentSystem =
 
 /** The student's next message, or null when there is nothing left to pursue. */
 export async function studentFollowup(
-  client: ModelClient, exchange: { prompt: string; reply: string }[]
+  client: ModelClient, exchange: { prompt: string; reply: string }[], onFailure: OnFailure = () => undefined
 ): Promise<string | null> {
   const conversation = exchange.map(({ prompt, reply }) => `Student: ${prompt}\nDAVAI: ${reply}`).join("\n\n");
   const result = await client.complete({
@@ -198,6 +204,7 @@ export async function studentFollowup(
     schema: objectSchema({ done: { type: "boolean" }, message: { type: "string" } }),
     effort: "low"
   });
+  if (!result.ok) onFailure(result.reason);
   if (!result.ok || result.value.done) return null;
   return result.value.message.trim() || null;
 }

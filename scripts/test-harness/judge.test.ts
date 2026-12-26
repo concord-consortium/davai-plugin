@@ -147,6 +147,17 @@ describe("judge", () => {
     expect(await askedInsteadOfActing(fake({ ok: false, reason: "refusal" }), "step", "reply")).toBe(false);
   });
 
+  it("passes on why a helper call failed, and nothing when it worked", async () => {
+    const reasons: string[] = [];
+    const onFailure = (reason: string) => reasons.push(reason);
+    await askedInsteadOfActing(fake({ ok: true, value: { asked: false } }), "step", "reply", onFailure);
+    await studentFollowup(fake({ ok: true, value: { done: true, message: "" } }), [], onFailure);
+    expect(reasons).toEqual([]);
+    await askedInsteadOfActing(fake({ ok: false, reason: "refusal" }), "step", "reply", onFailure);
+    expect(await studentFollowup(fake({ ok: false, reason: "RateLimitError 429" }), [], onFailure)).toBeNull();
+    expect(reasons).toEqual(["refusal", "RateLimitError 429"]);
+  });
+
   it("stops the step 15 follow-ups when the student has nothing to pursue", async () => {
     expect(await studentFollowup(fake({ ok: true, value: { done: true, message: "" } }), [])).toBeNull();
     expect(await studentFollowup(fake({ ok: true, value: { done: false, message: "Yes, try that." } }), [])).toBe("Yes, try that.");

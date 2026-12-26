@@ -39,13 +39,14 @@ it("summarizes a run from the scripted turns only", () => {
   ]);
   expect(run).toMatchObject({ meanFirstTokenMs: 2000, medianFirstTokenMs: 2000, stepsCompleted: 1, quality: 3.5, stepsWithoutTiming: 0 });
   expect(run.costUsd).toBeCloseTo(0.06);
+  expect(run).toMatchObject({ inputTokens: 300, outputTokens: 30 });
 });
 
 it("counts a stock reply's cost but times only the first reply", () => {
   const run = summarizeRun(1, [step(6, { firstTokenMs: 1000, costUsd: 0.01, completed: true, quality: 4, stock: { firstTokenMs: 8000, costUsd: 0.02 } })]);
   expect(run.meanFirstTokenMs).toBe(1000);
   expect(run.costUsd).toBeCloseTo(0.03);
-  expect(run.stockReplies).toBe(1);
+  expect(run).toMatchObject({ stockReplies: 1, inputTokens: 200, outputTokens: 20 });
 });
 
 it("leaves a step with no timing out of the timing numbers and counts it", () => {
@@ -71,6 +72,18 @@ it("carries a run's flags and the discarded attempts into the results", () => {
   expect(run.flags).toEqual(["kept"]);
   const discarded = [{ run: 1, reason: "The page crashed" }];
   expect(summarizeExecution(meta, [run], 2, discarded)).toMatchObject({ discarded, runsRequested: 2 });
+});
+
+it("adds up untimed steps and stock replies over the runs", () => {
+  const a = summarizeRun(1, [step(1, { firstTokenMs: null, stock: {} }), step(2, { firstTokenMs: null })]);
+  const b = summarizeRun(2, [step(1, { firstTokenMs: null, stock: {} }), step(2, { stock: {} })]);
+  expect(summarizeExecution(meta, [a, b], 2)).toMatchObject({ stepsWithoutTiming: 3, stockReplies: 3 });
+});
+
+it("reports the mean cost as unknown when one run is unpriced", () => {
+  const priced = summarizeRun(1, [step(1, {})]);
+  const unpriced = summarizeRun(2, [step(1, { costUsd: null })]);
+  expect(summarizeExecution(meta, [priced, unpriced], 2).meanCostUsd).toBeNull();
 });
 
 it("combines runs: mean cost, pooled timing, per-step mean and lowest", () => {
