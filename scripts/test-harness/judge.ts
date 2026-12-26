@@ -145,7 +145,9 @@ const kAskedSystem =
   "the assistant did not carry out the request and is asking the student for information it needs before it can, " +
   "such as which attribute, which graph or what cut-offs to use. Set asked to false if it did what was requested, " +
   "even if the reply then ends with suggestions, an \"Ideas to Explore\" list, an offer of next steps or an open " +
-  "question such as \"What would you like to try?\". Ignore those closing invitations.\n" +
+  "question such as \"What would you like to try?\". Ignore those closing invitations. " +
+  "When the student states an interest or asks an open question rather than giving a command, offering ways to " +
+  "explore it carries out the request, even if the reply ends by asking which one to start with.\n" +
   "Example of true: asked to group the animals by size, it replies \"What cut-offs should I use for small and " +
   "large?\"\n" +
   "Example of false: asked to describe a graph, it describes the graph and ends \"Ideas to Explore: add a mean " +

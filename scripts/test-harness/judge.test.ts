@@ -91,6 +91,7 @@ describe("judge", () => {
     expect(system).toContain("did not carry out the request");
     expect(system).toMatch(/false .*Ideas to Explore.*What would you like to try\?/s);
     expect(system).toMatch(/Example of true:.*Example of false:/s);
+    expect(system).toMatch(/interest .*offering ways to explore it carries out the request.*which one to start with/s);
   });
 
   it("carries on without a stock reply when the helper call fails", async () => {
