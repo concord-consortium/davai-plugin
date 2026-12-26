@@ -134,7 +134,7 @@ export async function runOnce(run: number, deps: RunDeps, keep = false): Promise
       const graded = await grade(step, turns, [...earlier], deps);
       earlier.push(...evidenceFromTurns(turns));
 
-      results.push({ step: step.step, text: step.text, turns, stockReplyUsed, completed, ...graded });
+      results.push({ step: step.step, text: step.text, turns, scored: step.scored, stockReplyUsed, completed, ...graded });
       const done = completed === null ? "n/a" : completed ? "yes" : "no";
       deps.log(`Run ${run} step ${step.step}: completed ${done}, quality ${graded.quality ?? "n/a"}`);
 

@@ -82,7 +82,7 @@ If you tag before promoting, the released frontend talks to an older backend. Se
 
 ## Test harness
 
-The harness in [`scripts/test-harness`](scripts/test-harness) measures how DAVAI behaves, so that models and versions of its instructions can be compared. It sends a fixed 15-step conversation to DAVAI in CODAP, several times over, and records cost, time to first token, steps completed and a quality score from a judge model.
+The harness in [`scripts/test-harness`](scripts/test-harness) measures how DAVAI behaves, so that models and versions of its instructions can be compared. It sends a fixed 15-step conversation to DAVAI in CODAP, several times over, and records cost, time to first token, steps completed and a quality score from a judge model. The last step is exploratory: it is recorded, but counts toward none of these.
 
 ```bash
 npm run test:harness -- [--model <id>] [--effort <level>] [--plugin <url>] [--runs 1-5] [--headless]
@@ -91,7 +91,7 @@ npm run test:harness -- [--model <id>] [--effort <level>] [--plugin <url>] [--ru
 | Option | Meaning | Default |
 |---|---|---|
 | `--model` | A model id from `llmList` in [`src/app-config.json`](src/app-config.json) | `claude-haiku-5-5` |
-| `--effort` | Thinking level | the model's default |
+| `--effort` | Thinking level; the harness stops if the model does not offer it | the model's default |
 | `--plugin` | URL of the plugin build to test, which also decides the backend (below) | the local checkout |
 | `--runs` | How many times to run the conversation | 3 |
 | `--headless` | Hide the browser window, which can distort timing | off |

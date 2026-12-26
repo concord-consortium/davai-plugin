@@ -22,7 +22,7 @@ const turn = (kind: TurnKind, overrides: Partial<TurnRecord> = {}): TurnRecord =
 const step = (number: number, overrides: Partial<StepResult> = {}): StepResult => {
   const scored = number <= 14;
   return {
-    step: number, text: steps[number - 1].text, turns: [turn("scripted")], stockReplyUsed: false,
+    step: number, text: steps[number - 1].text, scored, turns: [turn("scripted")], stockReplyUsed: false,
     completed: scored ? true : null, quality: scored ? 4.25 : null, judge: null,
     judgeReason: scored ? "Does what was asked." : "", judgeFailed: false, ...overrides
   };
@@ -96,14 +96,14 @@ describe("rows", () => {
 
   it("round times to 2 places, cost to 4 and means to 2", () => {
     const result = execution({ 1: { quality: 5 } });
-    expect(summaryCell(result, "Mean cost ($)")).toBe(0.015);
+    expect(summaryCell(result, "Mean cost ($)")).toBe(0.014);
     expect(summaryCell(result, "Mean time to first token (s)")).toBe(1.23);
     expect(summaryCell(result, "Median time to first token (s)")).toBe(1.23);
     expect(summaryCell(result, "Quality (1-5)")).toBe(4.3);
     expect(summaryCell(result, "Steps completed (of 14)")).toBe(14);
-    expect(runCell(result, "Cost ($)")).toBe(0.015);
+    expect(runCell(result, "Cost ($)")).toBe(0.014);
     expect(runCell(result, "Quality (1-5)")).toBe(4.3);
-    expect(runCell(result, "Input tokens")).toBe(1500);
+    expect(runCell(result, "Input tokens")).toBe(1400);
     expect(runCell(result, "S15 first token (s)")).toBe(1.23);
   });
 

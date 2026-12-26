@@ -116,6 +116,7 @@ describe("run loop", () => {
     expect(result.steps.map(step => step.step)).toEqual(steps.map(step => step.step));
     expect(result.steps[0]).toMatchObject({ quality: 4, judgeReason: "Fine.", judgeFailed: false, completed: false });
     expect(result.steps[0].turns).toMatchObject([{ kind: "scripted", prompt: stepTexts[0], reply: "Done." }]);
+    expect(result.steps.filter(step => !step.scored).map(step => step.step)).toEqual([15]);
     expect(result.steps[14]).toMatchObject({ completed: null, quality: null, judge: null, judgeFailed: false });
     expect(judged).toHaveLength(14);
     expect(result.transcript).toEqual(await session.messages());

@@ -27,6 +27,7 @@ export interface TurnRecord {
 export interface JudgeAnswers { rightThing: number | null; followedRules: number | null; numbersSupported: number | null; interpretation: number | null; formatting: number | null; }
 export interface StepResult {
   step: number; text: string; turns: TurnRecord[];
+  scored: boolean;                                   // false only for step 15, which no statistic counts
   stockReplyUsed: boolean;
   completed: boolean | null;                         // null for step 15
   quality: number | null; judge: JudgeAnswers | null; judgeReason: string; judgeFailed: boolean;

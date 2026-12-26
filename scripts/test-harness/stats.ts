@@ -2,8 +2,9 @@ import {
   DiscardedAttempt, ExecutionMeta, ExecutionResult, RunResult, StepResult, TranscriptEntry, TurnRecord
 } from "./types";
 
-// Steps after this one are explored rather than scored for completion or quality.
-const kLastScoredStep = 14;
+// An unscored step is explored, so it differs from run to run and no statistic counts any of it.
+// Results from checks version 1 do not mark it, but only an unscored step has no `completed`.
+const isScored = (step: StepResult) => step.scored ?? step.completed !== null;
 
 export function mean(values: number[]): number | null {
   return values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
@@ -32,11 +33,10 @@ const timing = (turns: TurnRecord[]) => {
 export function summarizeRun(
   run: number, steps: StepResult[], transcript: TranscriptEntry[] = [], flags: string[] = []
 ): RunResult {
-  // Follow-up turns vary from run to run, so they are left out to keep runs comparable.
-  const counted = steps.flatMap(step => step.turns.filter(turn => turn.kind !== "followup"));
+  const scored = steps.filter(isScored);
+  const counted = scored.flatMap(step => step.turns);
   const costs = allKnown(counted.map(turn => turn.costUsd));
-  const scripted = scriptedTurns(steps);
-  const scored = steps.filter(step => step.step <= kLastScoredStep);
+  const scripted = scriptedTurns(scored);
 
   return {
     run,
@@ -68,7 +68,7 @@ export function summarizeExecution(
     runsRequested,
     discarded,
     meanCostUsd: costs && mean(costs),
-    ...timing(scriptedTurns(allSteps)),
+    ...timing(scriptedTurns(allSteps.filter(isScored))),
     stepsWithoutTiming: sum(runs.map(run => run.stepsWithoutTiming)),
     stepsNotGraded: sum(runs.map(run => run.stepsNotGraded)),
     stepsCompleted: mean(runs.map(run => run.stepsCompleted)) ?? 0,

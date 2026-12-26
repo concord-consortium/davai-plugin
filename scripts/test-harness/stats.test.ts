@@ -14,7 +14,7 @@ const turn = (kind: TurnKind, { firstTokenMs = 1000, costUsd = 0.01 }: TurnOptio
 const step = (n: number, options: StepOptions): StepResult => {
   const { completed = true, quality = 4, judgeFailed = false, stock, followups = [] } = options;
   return {
-    step: n, text: `step ${n}`,
+    step: n, text: `step ${n}`, scored: n !== 15,
     turns: [turn("scripted", options), ...(stock ? [turn("stock", stock)] : []), ...followups.map(f => turn("followup", f))],
     stockReplyUsed: !!stock, completed, quality, judge: null, judgeReason: "", judgeFailed
   };
@@ -30,16 +30,32 @@ it("takes mean and median, and null for nothing", () => {
   expect(mean([])).toBeNull(); expect(median([])).toBeNull();
 });
 
-it("summarizes a run from the scripted turns only", () => {
-  // step 15 has a scripted turn (counted for cost and timing) and two followup turns (not counted)
+it("leaves the unscored step out of cost, tokens and timing, first reply included", () => {
   const run = summarizeRun(1, [
     step(1, { firstTokenMs: 1000, costUsd: 0.01, completed: true, quality: 5 }),
     step(2, { firstTokenMs: 3000, costUsd: 0.02, completed: false, quality: 2 }),
-    step(15, { firstTokenMs: 2000, costUsd: 0.03, completed: null, quality: null, followups: [{ firstTokenMs: 9000, costUsd: 0.5 }, { firstTokenMs: 9000, costUsd: 0.5 }] }),
+    step(15, { firstTokenMs: 8000, costUsd: 0.03, completed: null, quality: null, followups: [{ firstTokenMs: 9000, costUsd: 0.5 }, { firstTokenMs: 9000, costUsd: 0.5 }] }),
   ]);
   expect(run).toMatchObject({ meanFirstTokenMs: 2000, medianFirstTokenMs: 2000, stepsCompleted: 1, quality: 3.5, stepsWithoutTiming: 0 });
-  expect(run.costUsd).toBeCloseTo(0.06);
-  expect(run).toMatchObject({ inputTokens: 300, outputTokens: 30 });
+  expect(run.costUsd).toBeCloseTo(0.03);
+  expect(run).toMatchObject({ inputTokens: 200, outputTokens: 20 });
+  // Pooled over the scored replies only.
+  expect(summarizeExecution(meta, [run, run], 2)).toMatchObject({ meanFirstTokenMs: 2000, medianFirstTokenMs: 2000 });
+});
+
+it("is not unpriced or untimed because of the unscored step", () => {
+  const run = summarizeRun(1, [
+    step(1, {}), step(15, { costUsd: null, firstTokenMs: null, completed: null, quality: null })
+  ]);
+  expect(run).toMatchObject({ costUsd: 0.01, stepsWithoutTiming: 0 });
+  expect(summarizeExecution(meta, [run], 1).meanCostUsd).toBe(0.01);
+});
+
+it("goes by the step's own mark, not its number, and by completed where the mark is missing", () => {
+  const unscored = { ...step(3, { costUsd: 0.5 }), scored: false };
+  expect(summarizeRun(1, [step(1, {}), unscored]).costUsd).toBe(0.01);
+  const { scored: _, ...unmarked } = step(15, { costUsd: 0.5, completed: null, quality: null });
+  expect(summarizeRun(1, [step(1, {}), unmarked as StepResult]).costUsd).toBe(0.01);
 });
 
 it("counts a stock reply's cost but times only the first reply", () => {
