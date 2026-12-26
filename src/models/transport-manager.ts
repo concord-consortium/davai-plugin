@@ -20,6 +20,12 @@ const kLookAheadTime = 0.1;
 // How long to delay the transport start to allow for pre-scheduling events
 const kStartDelayTime = `+${kLookAheadTime}`;
 
+// How long to leave for the spoken "start" cue, in seconds. The points wait this long so
+// the word and the first tones don't overlap. The word is over by about 0.22 s.
+export const kStartCueTime = 0.35;
+// A relative Tone time is measured from Tone.now(), which is already kLookAheadTime ahead.
+const kStartAfterCueTime = `+${kStartCueTime - kLookAheadTime}`;
+
 // Note: that Tone.now() and Tone.getTransport().seconds add the lookAhead time
 // to the returned time. See tone-js.md for more details.
 
@@ -54,6 +60,9 @@ export class TransportManager {
   animationFrameId: number | null = null;
   panScheduleId: number | null = null;
   endPauseScheduleId: number | null = null;
+  loopStartCueScheduleId: number | null = null;
+  // True from pressing play at the beginning until the transport reports it has started.
+  startPending = false;
 
   scheduledEventDisposers: (() => void)[] = [];
   transportEventScheduler: ITransportEventScheduler | null = null;
@@ -98,7 +107,7 @@ export class TransportManager {
     transport.on("loop", this.handleLoop);
 
     // Set the transport loop end to match the duration, in case looping is enabled
-    transport.loopEnd = this.duration + kEndBuffer;
+    this.updateLoopEnd();
   }
 
   setTransportEventScheduler(scheduler: ITransportEventScheduler) {
@@ -133,6 +142,7 @@ export class TransportManager {
   }
 
   handleStart(eventTime: number) {
+    this.startPending = false;
     this.updateState(eventTime);
     this.animationFrameId = requestAnimationFrame(this.stepAnimationFrame);
   }
@@ -153,8 +163,8 @@ export class TransportManager {
   }
 
   handleLoop() {
-    // Play the "end" cue when the transport loops back to the beginning.
-    playCue("end");
+    // Nothing to do: the "start" cue for the next pass is scheduled just before the
+    // loop wraps. See updateEndPause.
   }
 
   // Note: There is a bug in Tone.js where the underlying oscillator node can become
@@ -198,7 +208,7 @@ export class TransportManager {
 
   setDurationScale(scale: number) {
     this.durationScale = Math.max(scale, 0.05);
-    Tone.getTransport().loopEnd = this.duration + kEndBuffer;
+    this.updateLoopEnd();
   }
 
   get isPlaying() {
@@ -261,13 +271,32 @@ export class TransportManager {
       Tone.getTransport().clear(this.endPauseScheduleId);
       this.endPauseScheduleId = null;
     }
+    if (this.loopStartCueScheduleId != null) {
+      Tone.getTransport().clear(this.loopStartCueScheduleId);
+      this.loopStartCueScheduleId = null;
+    }
     if (Tone.getTransport().loop) {
-      // If looping is enabled, we don't need to schedule an end pause
+      // If looping is enabled, we don't need to schedule an end pause. Instead each pass
+      // ends with the "start" cue for the next one, spoken in the gap that updateLoopEnd
+      // leaves before the loop wraps, so the word is over before the points begin again.
+      // The callback runs ahead of `time`, so the cue is handed the remaining wait and
+      // starts on the audio clock rather than on a timer.
+      this.loopStartCueScheduleId = Tone.getTransport().schedule((time) => {
+        playCue("start", time - Tone.immediate());
+      }, this.duration + kEndBuffer);
       return;
     }
     this.endPauseScheduleId = Tone.getTransport().schedule((time) => {
       Tone.getTransport().pause(time);
     }, this.duration + kEndBuffer);
+  }
+
+  /**
+   * The loop runs past the end of the sonification by the length of the "start" cue,
+   * which is spoken in that gap.
+   */
+  updateLoopEnd() {
+    Tone.getTransport().loopEnd = this.duration + kEndBuffer + kStartCueTime;
   }
 
   dispose() {
@@ -339,6 +368,11 @@ export class TransportManager {
   }
 
   playPause() {
+    if (this.startPending) {
+      // Play was already pressed and the transport is waiting out the "start" cue.
+      return;
+    }
+
     if (this.isEnded || this.isAtBeginning) {
       // Reset position to 0 before scheduling so any MobX reactions triggered by
       // scheduleTransportEvents (e.g. durationScale changes) see position=0
@@ -353,10 +387,16 @@ export class TransportManager {
       // doesn't seem worth the complexity to try to track that state.
       this.scheduleTransportEvents();
 
+      // Play the "start" cue here rather than on the transport's start event, which also
+      // fires when resuming from a pause and when the speed changes. It has to follow
+      // scheduleTransportEvents, which cancels any cue still playing.
+      playCue("start");
+      this.startPending = true;
+
       // Restart from the beginning, using the second argument of 0
-      // Pass the kStartDelayTime, so the sounds start playing a little bit in the
-      // future, this helps Tone.js keep its scheduling ahead of time.
-      Tone.getTransport().start(kStartDelayTime, 0);
+      // The start is put a little bit in the future, which helps Tone.js keep its
+      // scheduling ahead of time, and far enough that the "start" cue has finished.
+      Tone.getTransport().start(kStartAfterCueTime, 0);
       return;
     }
 
@@ -385,7 +425,7 @@ export class TransportManager {
     this.speed = newSpeed;
 
     // In all cases we need to update the transport loop end to match the new duration
-    Tone.getTransport().loopEnd = this.duration + kEndBuffer;
+    this.updateLoopEnd();
 
     if (this.isStopped) {
       // We reschedule the transport events when playback starts after it has
@@ -458,6 +498,7 @@ export class TransportManager {
    * - make sure the animation frame is stopped.
    */
   reset() {
+    this.startPending = false;
     Tone.getTransport().stop();
     Tone.getTransport().cancel();
 
