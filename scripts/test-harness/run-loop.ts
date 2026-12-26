@@ -27,12 +27,15 @@ async function sendTurn(session: DavaiSession, kind: TurnKind, prompt: string): 
   return turnFromEntries(kind, prompt, (await session.messages()).slice(start), timedOut);
 }
 
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
 async function codapState(session: DavaiSession): Promise<CodapState> {
   try {
     return await readCodapState(session);
   } catch (error) {
     // Without CODAP's state the step cannot be checked, so the run cannot be used.
-    throw error instanceof SessionLostError ? error : new SessionLostError("Could not read CODAP's state");
+    if (error instanceof SessionLostError) throw error;
+    throw new SessionLostError(`Could not read CODAP's state: ${messageOf(error)}`);
   }
 }
 
@@ -123,8 +126,13 @@ export async function runAll(runs: number, deps: RunDeps): Promise<RunResult[]> 
         results.push(await runOnce(run, deps));
         break;
       } catch (error) {
-        if (!(error instanceof SessionLostError)) throw error;
-        deps.log(`Run ${run}: session lost, ${attempt === 1 ? "retrying" : "dropping the run"}`);
+        if (!(error instanceof SessionLostError)) {
+          // Not a fault a retry is known to clear; the runs already paid for are still returned.
+          deps.log(`Run ${run}: failed, stopping (${messageOf(error)})`);
+          return results;
+        }
+        const next = attempt === 1 ? "retrying" : "dropping the run";
+        deps.log(`Run ${run}: session lost, ${next} (${messageOf(error)})`);
       }
     }
   }

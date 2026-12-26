@@ -202,20 +202,35 @@ describe("run loop", () => {
     expect(sessions.every(session => session.closed)).toBe(true);
   });
 
-  it("treats a CODAP state that cannot be read as a lost session", async () => {
+  it("treats a CODAP state that cannot be read as a lost session and keeps the cause", async () => {
     const session = new FakeSession(undefined, true);
     const { deps } = setup([session]);
 
-    await expect(runOnce(1, deps)).rejects.toThrow(SessionLostError);
+    const error = await runOnce(1, deps).catch(caught => caught);
+    expect(error).toBeInstanceOf(SessionLostError);
+    expect(error.message).toBe("Could not read CODAP's state: CODAP request failed: componentList");
     expect(session.closed).toBe(true);
   });
 
-  it("closes the session after a run that fails for another reason, without retrying", async () => {
-    const session = new FakeSession(() => ({ throws: new Error("unexpected") }));
-    const { deps, opened } = setup([session]);
+  it("logs why a run was lost", async () => {
+    const { deps, lines } = setup([new FakeSession(undefined, true), new FakeSession(undefined, true)]);
+    await runAll(1, deps);
 
-    await expect(runAll(1, deps)).rejects.toThrow("unexpected");
-    expect(opened()).toBe(1);
-    expect(session.closed).toBe(true);
+    const cause = "Could not read CODAP's state: CODAP request failed: componentList";
+    expect(lines).toEqual([
+      `Run 1: session lost, retrying (${cause})`,
+      `Run 1: session lost, dropping the run (${cause})`
+    ]);
+  });
+
+  it("keeps the finished runs and starts no more after another kind of error", async () => {
+    const broken = new FakeSession(() => ({ throws: new Error("unexpected") }));
+    const { deps, lines, opened } = setup([new FakeSession(), broken, new FakeSession()]);
+    const results = await runAll(3, deps);
+
+    expect(results.map(result => result.run)).toEqual([1]);
+    expect(opened()).toBe(2);
+    expect(broken.closed).toBe(true);
+    expect(lines[lines.length - 1]).toBe("Run 2: failed, stopping (unexpected)");
   });
 });
