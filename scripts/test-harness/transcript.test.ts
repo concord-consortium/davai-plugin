@@ -50,3 +50,11 @@ it("reads tool calls made after a tool output, CODAP requests, the dataset summa
     datasetSummary: "{\"cases\":27}", codapRequests: [request],
     toolCalls: [{ type: "get_dataset_summary", request: { dataContext: "Mammals" } }] });
 });
+
+it("keeps what CODAP sent back, parsed when it can be", () => {
+  const turn = turnFromEntries("scripted", "x", [
+    e("Debug Log", "Response from CODAP", JSON.stringify({ success: true, values: { mean: 13.2 } }, null, 2)),
+    e("Debug Log", "Response from CODAP", "not json"),
+    e("DAVAI", "", "ok")], false);
+  expect(turn.codapResponses).toEqual([{ success: true, values: { mean: 13.2 } }, "not json"]);
+});

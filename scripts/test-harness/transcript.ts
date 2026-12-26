@@ -15,6 +15,15 @@ const parseJson = (text: string): any => {
   }
 };
 
+// A response that does not parse is kept as text: the judge can still read it.
+const parseOrKeep = (text: string): any => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
+
 export function turnFromEntries(kind: TurnKind, prompt: string, entries: TranscriptEntry[], timedOut: boolean): TurnRecord {
   const contents = (...events: string[]) =>
     entries.filter(entry => events.includes(entry.debugEvent)).map(entry => entry.content);
@@ -45,6 +54,7 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     outputTokens: total("output_tokens"),
     toolCalls,
     codapRequests: contents("Request sent to CODAP").map(parseJson).filter(request => request !== null),
+    codapResponses: contents("Response from CODAP").map(parseOrKeep),
     datasetSummary: contents("Dataset summary generated")[0] ?? null,
     graphData: contents("Graph data generated"),
     errored: reply === kErrorReply || entries.some(entry => entry.debugEvent.startsWith("Failed to")),

@@ -22,7 +22,7 @@ const withAttribute = (values: string[], name = "SpeedCategory", collection = "C
 
 const turn = (overrides: Partial<TurnRecord> = {}): TurnRecord => ({
   kind: "scripted", prompt: "p", reply: "Done.", firstTokenMs: 1, completedMs: 2, costUsd: 0,
-  inputTokens: 0, outputTokens: 0, toolCalls: [], codapRequests: [], datasetSummary: null, graphData: [],
+  inputTokens: 0, outputTokens: 0, toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [],
   errored: false, timedOut: false, ...overrides
 });
 

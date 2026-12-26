@@ -1,13 +1,13 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
-import { askedInsteadOfActing, judgeStep, readApiKey, studentFollowup } from "./judge";
+import { askedInsteadOfActing, evidenceFromTurns, judgeStep, readApiKey, studentFollowup } from "./judge";
 import { steps } from "./steps";
 import { JudgeAnswers, TurnKind, TurnRecord } from "./types";
 
 const turn = (prompt: string, reply: string, kind: TurnKind = "scripted"): TurnRecord => ({
   kind, prompt, reply, firstTokenMs: 1, completedMs: 2, costUsd: 0, inputTokens: 0, outputTokens: 0,
-  toolCalls: [], codapRequests: [], datasetSummary: null, graphData: [], errored: false, timedOut: false
+  toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [], errored: false, timedOut: false
 });
 
 const answers = (a: Partial<JudgeAnswers>) => ({ rightThing: 5, followedRules: 4, numbersSupported: null, interpretation: 3, formatting: null, ...a });
@@ -42,6 +42,22 @@ describe("judge", () => {
     expect(client.calls[0].effort).toBe("high");
   });
 
+  it("shows the judge what CODAP sent back and what was sent in earlier steps", async () => {
+    const client = fake({ ok: true, value: { ...answers({}), reason: "ok" } }, { ok: true, value: { ...answers({}), reason: "ok" } });
+    const sent = { ...turn("x", "y"), codapResponses: [{ success: true, values: { mean: 13.2 } }] };
+    const sections = (user: string) => ({
+      now: user.split("<data_davai_was_sent_in_this_step>")[1].split("</data_davai_was_sent_in_this_step>")[0],
+      before: user.split("<data_davai_was_sent_earlier_in_this_conversation>")[1].split("</data_davai_was_sent_earlier")[0].trim()
+    });
+
+    await judgeStep(client, steps[4], [sent], "S", ["earlier summary"]);
+    expect(sections(client.calls[0].user).now).toContain('{"success":true,"values":{"mean":13.2}}');
+    expect(sections(client.calls[0].user).before).toBe("earlier summary");
+
+    await judgeStep(client, steps[4], [sent], "S");
+    expect(sections(client.calls[1].user).before).toBe("none");
+  });
+
   it("retries once, then records the step as unjudged rather than as a 1", async () => {
     const client = fake({ ok: false, reason: "refusal" }, { ok: false, reason: "refusal" });
     const verdict = await judgeStep(client, steps[4], [turn("x", "y")], "S");
@@ -68,6 +84,21 @@ describe("judge", () => {
   it("stops the step 15 follow-ups when the student has nothing to pursue", async () => {
     expect(await studentFollowup(fake({ ok: true, value: { done: true, message: "" } }), [])).toBeNull();
     expect(await studentFollowup(fake({ ok: true, value: { done: false, message: "Yes, try that." } }), [])).toBe("Yes, try that.");
+  });
+});
+
+describe("evidenceFromTurns", () => {
+  it("lists each turn's summary, graph data and CODAP responses in order", () => {
+    const first = { ...turn("a", "b"), datasetSummary: "summary", graphData: ["g1", "g2"], codapResponses: [{ n: 1 }] };
+    const second = { ...turn("c", "d"), codapResponses: ["raw"] };
+    expect(evidenceFromTurns([first, second])).toEqual(["summary", "g1", "g2", '{"n":1}', '"raw"']);
+  });
+
+  it("cuts a long CODAP response at 4000 characters", () => {
+    const long = { ...turn("a", "b"), codapResponses: ["x".repeat(5000), "y".repeat(3998)] };
+    const [cut, whole] = evidenceFromTurns([long]);
+    expect(cut).toBe(`"${"x".repeat(3999)} …[cut]`);
+    expect(whole).toHaveLength(4000);
   });
 });
 
