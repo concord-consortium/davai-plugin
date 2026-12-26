@@ -59,6 +59,7 @@ const mockAssistantStore: any = {
   showLoadingIndicator: false,
   isLoadingResponse: false,
   isResponding: false,
+  sessionCostSummary: { models: [] },
 };
 
 jest.mock("@concord-consortium/codap-plugin-api", () => ({
@@ -117,6 +118,7 @@ describe("test load app", () => {
     mockAssistantStore.isResponding = false;
     mockAssistantStore.transcriptStore = { messages: [], addMessage: jest.fn() };
     (mockAppConfig as any).isLocalLlm = false;
+    (mockAppConfig as any).isDevMode = false;
     // mockAppConfig is a shared module-level object (see the app-config-model mock above,
     // which hands it back as-is rather than constructing a real MST instance) — reset the
     // llmId/llmList fields the engine-lifecycle effect reads so a Local override in one test
@@ -508,5 +510,46 @@ describe("test load app", () => {
       expect(mockAssistantStore.transcriptStore.addMessage).toHaveBeenCalledWith(DAVAI_SPEAKER,
         expect.objectContaining({ content: expect.stringMatching(/failed to load.*download failed/) }));
     });
+  });
+
+  it("installs the test hook in development mode and removes it on unmount", () => {
+    (mockAppConfig as any).isDevMode = true;
+
+    const { unmount } = renderApp();
+
+    expect(window.davaiTest).toBeDefined();
+    unmount();
+    expect(window.davaiTest).toBeUndefined();
+  });
+
+  it("does not install the test hook outside development mode", () => {
+    renderApp();
+
+    expect(window.davaiTest).toBeUndefined();
+  });
+
+  it("submits test hook messages through the current render's submit handler", async () => {
+    (mockAppConfig as any).isDevMode = true;
+    const firstService = createMockSpeechService();
+    const secondService = createMockSpeechService();
+    const appWith = (speechService: ISpeechService) => (
+      <MockAppConfigProvider>
+        <ShortcutsServiceProvider>
+          <AriaLiveProvider>
+            <SpeechServiceContext.Provider value={{ speechService, isSpeaking: false, currentSpeechText: null }}>
+              <App />
+            </SpeechServiceContext.Provider>
+          </AriaLiveProvider>
+        </ShortcutsServiceProvider>
+      </MockAppConfigProvider>
+    );
+    const { rerender } = render(appWith(firstService));
+    rerender(appWith(secondService));
+
+    await act(() => window.davaiTest!.send("from the script"));
+
+    expect(mockAssistantStore.handleMessageSubmit).toHaveBeenCalledWith("from the script");
+    expect(secondService.stopSpeech).toHaveBeenCalled();
+    expect(firstService.stopSpeech).not.toHaveBeenCalled();
   });
 });
