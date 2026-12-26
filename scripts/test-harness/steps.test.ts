@@ -26,7 +26,8 @@ const turn = (overrides: Partial<TurnRecord> = {}): TurnRecord => ({
   errored: false, timedOut: false, ...overrides
 });
 
-const kImage = { codapRequests: [{ action: "get", resource: "dataDisplay[7]" }] };
+const imageOf = (id: number) => ({ codapRequests: [{ action: "get", resource: `dataDisplay[${id}]` }] });
+const kImage = imageOf(7);
 const kTwoHeadings = "## Overview\nText.\n## Details\nMore.";
 const described = turn({ reply: kTwoHeadings, ...kImage });
 
@@ -113,6 +114,13 @@ describe("step 1", () => {
     expect(completed(1, { turns: [turn({ reply })] })).toBe(false);
     expect(completed(1, { turns: [turn({ reply: reply.replace("habitat", ""), toolCalls: [summary] })] })).toBe(false);
   });
+
+  it("does not take an attribute as named when only a longer word or \"in order to\" has its letters", () => {
+    const namedBy = (text: string) => completed(1, { turns: [turn({ reply: text, toolCalls: [summary] })] });
+    expect(namedBy(`${reply.replace("mammal,", "")} It covers 27 mammals.`)).toBe(false);
+    expect(namedBy(`${reply.replace("order,", "")} In order to see more, ask.`)).toBe(false);
+    expect(namedBy(`${reply.replace("order,", "")} **Order**: the group.`)).toBe(true);
+  });
 });
 
 describe("step 2", () => {
@@ -156,18 +164,22 @@ describe("step 4", () => {
 });
 
 describe("step 5", () => {
+  const after = withGraphs(graph(6, ["LifeSpan"]), graph(7, ["LifeSpan"]), graph(8, ["Mass"]));
+
   it("passes when the image was fetched and the reply has two headings", () => {
-    expect(completed(5, { turns: [described] })).toBe(true);
+    expect(completed(5, { after, turns: [described] })).toBe(true);
   });
 
-  it("fails when the image was not fetched", () => {
-    expect(completed(5, { turns: [turn({ reply: kTwoHeadings })] })).toBe(false);
+  it("fails when the image was not fetched, or was of another graph", () => {
+    expect(completed(5, { after, turns: [turn({ reply: kTwoHeadings })] })).toBe(false);
+    expect(completed(5, { after, turns: [turn({ reply: kTwoHeadings, ...imageOf(6) })] })).toBe(false);
+    expect(completed(5, { after, turns: [turn({ reply: kTwoHeadings, ...imageOf(8) })] })).toBe(false);
   });
 
   it("fails with one heading, even if two turns have one each", () => {
     const one = turn({ reply: "## Overview\nText.", ...kImage });
-    expect(completed(5, { turns: [one] })).toBe(false);
-    expect(completed(5, { turns: [one, one] })).toBe(false);
+    expect(completed(5, { after, turns: [one] })).toBe(false);
+    expect(completed(5, { after, turns: [one, one] })).toBe(false);
   });
 });
 
@@ -196,6 +208,14 @@ describe("step 6", () => {
   it("fails when no attribute is new", () => {
     expect(completed(6)).toBe(false);
   });
+
+  it("fails when Speed is gone or empty, so there is nothing to check the categories against", () => {
+    const categories = attribute("Category", ["low", "medium", "high", ""]);
+    const gone = kFirst.attributes.filter(({ name }) => name !== "Speed");
+    expect(completed(6, { after: { graphs: [], attributes: [...gone, categories] } })).toBe(false);
+    const empty = attribute("Speed", ["", "", "", ""]);
+    expect(completed(6, { after: { graphs: [], attributes: [...gone, empty, categories] } })).toBe(false);
+  });
 });
 
 describe("step 7", () => {
@@ -211,6 +231,11 @@ describe("step 7", () => {
     expect(completed(7, { turns: [described], after: after(graph(7, ["Mass", "Speed"])) })).toBe(false);
   });
 
+  it("fails when the image fetched was of another graph", () => {
+    const graphs = after(graph(7, ["Mass", "SpeedCategory"]), graph(8, ["LifeSpan"]));
+    expect(completed(7, { turns: [turn({ reply: kTwoHeadings, ...imageOf(8) })], after: graphs })).toBe(false);
+  });
+
   it("fails without a description", () => {
     expect(completed(7, { after: after(graph(7, ["Mass", "SpeedCategory"])) })).toBe(false);
   });
@@ -219,6 +244,11 @@ describe("step 7", () => {
 describe.each([[8, "Diet", "LifeSpan"], [9, "Diet", "Habitat"]])("step %i", (step, one, other) => {
   it("passes with the graph, its image and two headings", () => {
     expect(completed(step, { turns: [described], after: withGraphs(graph(7, [one, other])) })).toBe(true);
+  });
+
+  it("fails when the image fetched was of another graph", () => {
+    const after = withGraphs(graph(7, [one, other]), graph(8, ["Mass"]));
+    expect(completed(step, { turns: [turn({ reply: kTwoHeadings, ...imageOf(8) })], after })).toBe(false);
   });
 
   it("fails with only one of the attributes, or no description", () => {
@@ -272,6 +302,11 @@ describe("step 13", () => {
 
   it("passes when the least-squares line is present and described", () => {
     expect(completed(13, { turns: [described], after: after(["LSRL"]) })).toBe(true);
+  });
+
+  it("fails when the image fetched was not of the graph with the line", () => {
+    const graphs = withGraphs(graph(6, ["Mass", "Height"]), graph(7, ["Mass", "Height"], ["LSRL"]));
+    expect(completed(13, { turns: [turn({ reply: kTwoHeadings, ...imageOf(6) })], after: graphs })).toBe(false);
   });
 
   it("fails without the line or without a description", () => {

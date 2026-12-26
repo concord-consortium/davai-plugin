@@ -35,11 +35,11 @@ const graphsWith = (state: CodapState, ...names: string[]) => state.graphs.filte
   return names.every(name => attributes.includes(lower(name)));
 });
 
-const latestGraphHas = (state: CodapState, names: string[], adornments: string[]) => {
-  const matches = graphsWith(state, ...names);
-  const latest: GraphState | undefined = matches[matches.length - 1];
-  return !!latest && adornments.every(adornment => latest.adornments.includes(adornment));
-};
+const latestGraphWith = (state: CodapState, ...names: string[]): GraphState | undefined =>
+  graphsWith(state, ...names).slice(-1)[0];
+
+const shows = (graph: GraphState | undefined, ...adornments: string[]) =>
+  !!graph && adornments.every(adornment => graph.adornments.includes(adornment));
 
 const valuesOf = (state: CodapState, name: string) =>
   state.attributes.find(attribute => lower(attribute.name) === lower(name))?.values ?? [];
@@ -48,6 +48,7 @@ const valuesOf = (state: CodapState, name: string) =>
 const speedCategories = ({ after, first }: StepEvidence) => {
   const existing = new Set(first.attributes.map(attribute => attribute.name));
   const speeds = valuesOf(after, "Speed");
+  if (!speeds.some(isFilled)) return [];   // nothing to check the categories against
   return after.attributes
     .filter(({ name, values }) => !existing.has(name)
       && new Set(values.filter(isFilled)).size === 3
@@ -55,23 +56,30 @@ const speedCategories = ({ after, first }: StepEvidence) => {
     .map(attribute => attribute.name);
 };
 
-const fetchedImage = ({ turns }: StepEvidence) => turns.some(turn => turn.codapRequests.some(request =>
-  request?.action === "get" && String(request.resource).startsWith("dataDisplay[")));
+const fetchedImageOf = (turns: TurnRecord[], graph: GraphState) => turns.some(turn => turn.codapRequests.some(
+  request => request?.action === "get" && String(request.resource).endsWith(`dataDisplay[${graph.id}]`)));
 
-const described = (evidence: StepEvidence) =>
-  fetchedImage(evidence) && evidence.turns.some(turn => headingCount(turn.reply) >= 2);
+// The graph has to be the one the step is about: a description of another graph is not this step's.
+const described = ({ turns }: StepEvidence, graph: GraphState | undefined) =>
+  !!graph && fetchedImageOf(turns, graph) && turns.some(turn => headingCount(turn.reply) >= 2);
 
 const graphDescribed = (...names: string[]) => (evidence: StepEvidence) =>
-  graphsWith(evidence.after, ...names).length > 0 && described(evidence);
+  graphsWith(evidence.after, ...names).some(graph => described(evidence, graph));
 
 const answered = ({ turns }: StepEvidence) =>
   turns.some(turn => turn.kind === "scripted" && isFilled(turn.reply) && !failed(turn));
+
+// Whole words only, so "mammals" does not name Mammal. "In order to" does not name Order either.
+const isNamedIn = (reply: string, attribute: string) => {
+  const word = lower(attribute).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9_])${word}(?![a-z0-9_])`).test(reply.replace(/\bin order (to|that|for)\b/g, ""));
+};
 
 const namedEveryAttribute = ({ turns, first }: StepEvidence) => {
   const replies = lower(turns.map(turn => turn.reply).join("\n"));
   return turns.some(turn => turn.toolCalls.some(call => call.type === "get_dataset_summary"))
     && first.attributes.length > 0
-    && first.attributes.every(attribute => replies.includes(lower(attribute.name)));
+    && first.attributes.every(attribute => isNamedIn(replies, attribute.name));
 };
 
 const gaveMeanLifeSpan = ({ turns, first }: StepEvidence) => {
@@ -109,9 +117,10 @@ export const steps: StepDefinition[] = [
   step(3, "What is the mean lifespan", null, gaveMeanLifeSpan,
     "Tests answering a direct numerical question. The mean has to be correct."),
   step(4, "add the median and standard deviation to this graph", null,
-    ({ after }) => latestGraphHas(after, ["LifeSpan"], ["Median", "Standard Deviation"]),
+    ({ after }) => shows(latestGraphWith(after, "LifeSpan"), "Median", "Standard Deviation"),
     "Tests adding annotations to the graph just made. Both the median and the standard deviation should be shown on it."),
-  step(5, "describe this graph", "graph", described,
+  step(5, "describe this graph", "graph",
+    evidence => described(evidence, latestGraphWith(evidence.after, "LifeSpan")),
     "Tests describing a graph that has annotations. The description should follow the template for this kind of graph."),
   step(6, "categorize the mammals by low, medium, and high speed", null,
     evidence => speedCategories(evidence).length > 0,
@@ -131,7 +140,10 @@ export const steps: StepDefinition[] = [
     ({ after }) => graphsWith(after, "Mass", "Height").length > 0,
     "Tests making a graph on request. DAVAI should confirm in a sentence, without describing the graph."),
   step(13, "add a best fit line and describe the graph", "graph",
-    evidence => latestGraphHas(evidence.after, ["Mass", "Height"], ["LSRL"]) && described(evidence),
+    evidence => {
+      const graph = latestGraphWith(evidence.after, "Mass", "Height");
+      return shows(graph, "LSRL") && described(evidence, graph);
+    },
     "Tests adding a least-squares line and describing the graph with it."),
   step(14, "what curve best fits this data", null, answered,
     "Tests a question about the shape of the data, where a straight line may not be the best fit."),
