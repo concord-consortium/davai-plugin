@@ -1,0 +1,97 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import path from "path";
+import { askedInsteadOfActing, judgeStep, readApiKey, studentFollowup } from "./judge";
+import { steps } from "./steps";
+import { JudgeAnswers, TurnKind, TurnRecord } from "./types";
+
+const turn = (prompt: string, reply: string, kind: TurnKind = "scripted"): TurnRecord => ({
+  kind, prompt, reply, firstTokenMs: 1, completedMs: 2, costUsd: 0, inputTokens: 0, outputTokens: 0,
+  toolCalls: [], codapRequests: [], datasetSummary: null, graphData: [], errored: false, timedOut: false
+});
+
+const answers = (a: Partial<JudgeAnswers>) => ({ rightThing: 5, followedRules: 4, numbersSupported: null, interpretation: 3, formatting: null, ...a });
+const fake = (...results: any[]) => { const calls: any[] = []; return { calls, complete: async (r: any) => { calls.push(r); return results.shift(); } }; };
+
+describe("judge", () => {
+  it("scores quality as the mean of the questions that apply", async () => {
+    const client = fake({ ok: true, value: { ...answers({}), reason: "Followed the template." } });
+    const verdict = await judgeStep(client, steps[4], [turn("describe this graph", "#### Overview")], "S\n\nT1");
+    expect(verdict).toMatchObject({ quality: 4, failed: false, reason: "Followed the template." });
+    expect(client.calls[0].model).toBe("claude-opus-5-6");
+    expect(client.calls[0].user).toContain("S\n\nT1");
+    expect(client.calls[0].user).toContain("#### Overview");
+  });
+
+  it("rounds quality to two places and leaves it empty when no question applies", async () => {
+    const none = { rightThing: null, followedRules: null, numbersSupported: null, interpretation: null, formatting: null };
+    const client = fake(
+      { ok: true, value: { ...answers({ interpretation: 5 }), reason: "ok" } },
+      { ok: true, value: { ...none, reason: "ok" } });
+    expect((await judgeStep(client, steps[4], [turn("x", "y")], "S")).quality).toBe(4.67);
+    expect(await judgeStep(client, steps[4], [turn("x", "y")], "S")).toMatchObject({ quality: null, failed: false });
+  });
+
+  it("shows the judge the step, its note and the data DAVAI was sent", async () => {
+    const client = fake({ ok: true, value: { ...answers({}), reason: "ok" } });
+    const sent = { ...turn("describe this graph", "Done."), datasetSummary: "27 cases", graphData: ["mean 13.2"] };
+    await judgeStep(client, steps[4], [sent], "S");
+    for (const text of [steps[4].text, steps[4].note, "27 cases", "mean 13.2"]) {
+      expect(client.calls[0].user).toContain(text);
+    }
+    expect(client.calls[0].effort).toBe("high");
+  });
+
+  it("retries once, then records the step as unjudged rather than as a 1", async () => {
+    const client = fake({ ok: false, reason: "refusal" }, { ok: false, reason: "refusal" });
+    const verdict = await judgeStep(client, steps[4], [turn("x", "y")], "S");
+    expect(verdict).toEqual({ answers: null, quality: null, failed: true, reason: "judge failed: refusal" });
+    expect(client.calls).toHaveLength(2);
+  });
+
+  it("uses the second answer when the first call fails", async () => {
+    const client = fake({ ok: false, reason: "schema_enforcement_failed" }, { ok: true, value: { ...answers({}), reason: "ok" } });
+    expect((await judgeStep(client, steps[4], [turn("x", "y")], "S")).failed).toBe(false);
+  });
+
+  it("shows the judge both replies when a stock reply was used", async () => {
+    const client = fake({ ok: true, value: { ...answers({}), reason: "ok" } });
+    await judgeStep(client, steps[5], [turn("categorize…", "What cut-offs?"), turn("Use your best judgment and go ahead.", "Done.", "stock")], "B\n\nS");
+    expect(client.calls[0].user).toContain("What cut-offs?");
+    expect(client.calls[0].user).toContain("Done.");
+  });
+
+  it("carries on without a stock reply when the helper call fails", async () => {
+    expect(await askedInsteadOfActing(fake({ ok: false, reason: "refusal" }), "step", "reply")).toBe(false);
+  });
+
+  it("stops the step 15 follow-ups when the student has nothing to pursue", async () => {
+    expect(await studentFollowup(fake({ ok: true, value: { done: true, message: "" } }), [])).toBeNull();
+    expect(await studentFollowup(fake({ ok: true, value: { done: false, message: "Yes, try that." } }), [])).toBe("Yes, try that.");
+  });
+});
+
+describe("readApiKey", () => {
+  const roots: string[] = [];
+  const rootWith = (env: string) => {
+    const root = mkdtempSync(path.join(tmpdir(), "harness-key-"));
+    roots.push(root);
+    mkdirSync(path.join(root, "backend"));
+    writeFileSync(path.join(root, "backend", ".env"), env);
+    return root;
+  };
+  afterAll(() => roots.forEach(root => rmSync(root, { recursive: true, force: true })));
+
+  it("says the key is missing without printing anything from the file", () => {
+    expect(() => readApiKey("/nonexistent")).toThrow("ANTHROPIC_API_KEY is not set in backend/.env");
+  });
+
+  it("reads the value from its line, without quotes", () => {
+    expect(readApiKey(rootWith("OTHER=1\r\nANTHROPIC_API_KEY=\"not-a-real-key\"\r\n"))).toBe("not-a-real-key");
+  });
+
+  it("treats an empty value as missing", () => {
+    expect(() => readApiKey(rootWith("ANTHROPIC_API_KEY=\nOTHER=1\n")))
+      .toThrow("ANTHROPIC_API_KEY is not set in backend/.env");
+  });
+});
