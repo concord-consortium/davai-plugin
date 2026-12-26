@@ -1,0 +1,132 @@
+// Runs the scripted conversation: sends each step through a DavaiSession, records the turns, and
+// checks and judges what came back.
+import { CodapState, readCodapState } from "./codap-state";
+import { InstructionSet, instructionsForStep } from "./instructions";
+import { askedInsteadOfActing, evidenceFromTurns, judgeStep, ModelClient, studentFollowup } from "./judge";
+import { summarizeRun } from "./stats";
+import { kMaxFollowups, kStockReply, StepDefinition, steps } from "./steps";
+import { turnFromEntries } from "./transcript";
+import { DavaiSession, RunResult, SessionLostError, StepResult, TimeoutError, TurnKind, TurnRecord } from "./types";
+
+export interface RunDeps {
+  openSession(): Promise<DavaiSession>;
+  client: ModelClient;
+  instructions: InstructionSet;
+  log(line: string): void;
+}
+
+async function sendTurn(session: DavaiSession, kind: TurnKind, prompt: string): Promise<TurnRecord> {
+  const start = (await session.messages()).length;
+  let timedOut = false;
+  try {
+    await session.send(prompt);
+  } catch (error) {
+    if (!(error instanceof TimeoutError)) throw error;
+    timedOut = true;
+  }
+  return turnFromEntries(kind, prompt, (await session.messages()).slice(start), timedOut);
+}
+
+async function codapState(session: DavaiSession): Promise<CodapState> {
+  try {
+    return await readCodapState(session);
+  } catch (error) {
+    // Without CODAP's state the step cannot be checked, so the run cannot be used.
+    throw error instanceof SessionLostError ? error : new SessionLostError("Could not read CODAP's state");
+  }
+}
+
+const failed = (turn: TurnRecord) => turn.errored || turn.timedOut;
+
+async function converse(session: DavaiSession, step: StepDefinition, client: ModelClient) {
+  const turns = [await sendTurn(session, "scripted", step.text)];
+  let stockReplyUsed = false;
+
+  if (step.scored) {
+    if (!failed(turns[0]) && await askedInsteadOfActing(client, step.text, turns[0].reply)) {
+      turns.push(await sendTurn(session, "stock", kStockReply));
+      stockReplyUsed = true;
+    }
+  } else {
+    // The unscored step is explored instead: a model plays the student for a few more turns.
+    while (turns.length <= kMaxFollowups && !failed(turns[turns.length - 1])) {
+      const message = await studentFollowup(client, turns.map(({ prompt, reply }) => ({ prompt, reply })));
+      if (message === null) break;
+      turns.push(await sendTurn(session, "followup", message));
+    }
+  }
+
+  return { turns, stockReplyUsed };
+}
+
+const graphTypeOf = (turns: TurnRecord[]): string | null => {
+  const data = turns.flatMap(turn => turn.graphData);
+  try {
+    return JSON.parse(data[data.length - 1]).graphType ?? null;
+  } catch {
+    return null;
+  }
+};
+
+type Grade = Pick<StepResult, "quality" | "judge" | "judgeReason" | "judgeFailed">;
+
+async function grade(
+  step: StepDefinition, turns: TurnRecord[], earlier: string[], { client, instructions }: RunDeps
+): Promise<Grade> {
+  const ungraded = { judge: null, judgeReason: "", judgeFailed: false };
+  if (!step.scored) return { ...ungraded, quality: null };
+
+  const last = turns[turns.length - 1];
+  if (failed(last)) {
+    const judgeReason = last.timedOut ? "DAVAI did not reply in time" : "DAVAI returned an error";
+    return { ...ungraded, quality: 1, judgeReason };
+  }
+
+  const verdict = await judgeStep(
+    client, step, turns, instructionsForStep(instructions, step.describes, graphTypeOf(turns)), earlier);
+  return { quality: verdict.quality, judge: verdict.answers, judgeReason: verdict.reason, judgeFailed: verdict.failed };
+}
+
+export async function runOnce(run: number, deps: RunDeps): Promise<RunResult> {
+  const session = await deps.openSession();
+  try {
+    const results: StepResult[] = [];
+    const earlier: string[] = [];
+    let first: CodapState | undefined;
+
+    for (const step of steps) {
+      const before = await codapState(session);
+      first ??= before;
+      const { turns, stockReplyUsed } = await converse(session, step, deps.client);
+      const after = await codapState(session);
+      const completed = step.scored ? step.completed({ turns, before, after, first }) : null;
+      const graded = await grade(step, turns, [...earlier], deps);
+      earlier.push(...evidenceFromTurns(turns));
+
+      results.push({ step: step.step, text: step.text, turns, stockReplyUsed, completed, ...graded });
+      const done = completed === null ? "n/a" : completed ? "yes" : "no";
+      deps.log(`Run ${run} step ${step.step}: completed ${done}, quality ${graded.quality ?? "n/a"}`);
+    }
+
+    return summarizeRun(run, results, await session.messages());
+  } finally {
+    // A lost session may not close cleanly, and that must not hide why the run ended.
+    await session.close().catch(() => deps.log(`Run ${run}: the session did not close cleanly`));
+  }
+}
+
+export async function runAll(runs: number, deps: RunDeps): Promise<RunResult[]> {
+  const results: RunResult[] = [];
+  for (let run = 1; run <= runs; run++) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        results.push(await runOnce(run, deps));
+        break;
+      } catch (error) {
+        if (!(error instanceof SessionLostError)) throw error;
+        deps.log(`Run ${run}: session lost, ${attempt === 1 ? "retrying" : "dropping the run"}`);
+      }
+    }
+  }
+  return results;
+}

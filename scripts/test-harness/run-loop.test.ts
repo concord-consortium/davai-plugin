@@ -1,0 +1,221 @@
+import { InstructionSet } from "./instructions";
+import { ModelClient } from "./judge";
+import { runAll, RunDeps, runOnce } from "./run-loop";
+import { kStockReply, steps } from "./steps";
+import { DavaiSession, SessionLostError, TimeoutError, TranscriptEntry } from "./types";
+
+interface Canned { reply?: string; events?: [string, string][]; throws?: Error; }
+
+const entry = (speaker: string, debugEvent: string, content: string): TranscriptEntry =>
+  ({ timestamp: "t", speaker, debugEvent, content });
+
+class FakeSession implements DavaiSession {
+  sent: string[] = [];
+  closed = false;
+  private transcript: TranscriptEntry[] = [entry("DAVAI", "", "Hello")];
+
+  constructor(private respond: (text: string) => Canned = () => ({}), private codapFails = false) {}
+
+  async send(text: string) {
+    this.sent.push(text);
+    const { reply = "Done.", events = [], throws } = this.respond(text);
+    this.transcript.push(entry("User", "", text));
+    this.transcript.push(...events.map(([debugEvent, content]) => entry("Debug Log", debugEvent, content)));
+    if (throws) throw throws;
+    this.transcript.push(entry("DAVAI", "", reply));
+  }
+
+  async messages() { return [...this.transcript]; }
+
+  async codapRequest(request: any) {
+    if (this.codapFails) return { success: false };
+    if (request.resource === "componentList") return { success: true, values: [] };
+    return { success: true, values: { collections: [] } };
+  }
+
+  async close() { this.closed = true; }
+}
+
+interface Script { asked?: (user: string) => boolean; followups?: (string | null)[]; }
+
+const fakeClient = ({ asked = () => false, followups = [] }: Script = {}) => {
+  const judged: string[] = [];
+  const students: string[] = [];
+  const client: ModelClient = {
+    async complete({ schema, user }) {
+      const properties = (schema as any).properties;
+      if (properties.asked) return { ok: true, value: { asked: asked(user) } };
+      if (properties.done) {
+        students.push(user);
+        const message = followups.shift() ?? null;
+        return { ok: true, value: { done: message === null, message: message ?? "" } };
+      }
+      judged.push(user);
+      return {
+        ok: true,
+        value: { rightThing: 4, followedRules: 4, numbersSupported: 4, interpretation: 4, formatting: 4, reason: "Fine." }
+      };
+    }
+  };
+  return { client, judged, students };
+};
+
+const instructions: InstructionSet = {
+  behavior: "BEHAVIOR",
+  sharedRules: "SHARED",
+  templates: {
+    dataset: "DATASET-TEMPLATE", dotPlot: "DOT-TEMPLATE", splitDotPlot: "SPLIT-TEMPLATE",
+    categorical: "CATEGORICAL-TEMPLATE", scatterPlot: "SCATTER-TEMPLATE"
+  }
+};
+
+const setup = (sessions: FakeSession[], script?: Script) => {
+  const model = fakeClient(script);
+  const lines: string[] = [];
+  let opened = 0;
+  const deps: RunDeps = {
+    openSession: async () => sessions[opened++],
+    client: model.client,
+    instructions,
+    log: line => lines.push(line)
+  };
+  return { deps, lines, opened: () => opened, ...model };
+};
+
+const stepTexts = steps.map(step => step.text);
+const judgedFor = (judged: string[], number: number) =>
+  judged.find(user => user.startsWith(`<step>\n${stepTexts[number - 1]}\n</step>`)) ?? "";
+
+describe("run loop", () => {
+  it("sends the 15 step texts in order and returns 15 step results", async () => {
+    const session = new FakeSession();
+    const { deps, lines, judged } = setup([session]);
+    const result = await runOnce(2, deps);
+
+    expect(session.sent).toEqual(stepTexts);
+    expect(result.run).toBe(2);
+    expect(result.steps.map(step => step.step)).toEqual(steps.map(step => step.step));
+    expect(result.steps[0]).toMatchObject({ quality: 4, judgeReason: "Fine.", judgeFailed: false, completed: false });
+    expect(result.steps[0].turns).toMatchObject([{ kind: "scripted", prompt: stepTexts[0], reply: "Done." }]);
+    expect(result.steps[14]).toMatchObject({ completed: null, quality: null, judge: null, judgeFailed: false });
+    expect(judged).toHaveLength(14);
+    expect(result.transcript).toEqual(await session.messages());
+    expect(lines).toHaveLength(15);
+    expect(lines.join("\n")).not.toContain("Done.");
+    expect(session.closed).toBe(true);
+  });
+
+  it("sends the stock reply once when DAVAI asks instead of acting, and never for step 15", async () => {
+    const session = new FakeSession();
+    // Says "asked" for steps 2 and 15, every time it is consulted about them.
+    const { deps } = setup([session], {
+      asked: user => user.includes(stepTexts[1]) || user.includes(stepTexts[14])
+    });
+    const result = await runOnce(1, deps);
+
+    expect(session.sent).toEqual([...stepTexts.slice(0, 2), kStockReply, ...stepTexts.slice(2)]);
+    expect(result.steps[1].stockReplyUsed).toBe(true);
+    expect(result.steps[1].turns.map(turn => turn.kind)).toEqual(["scripted", "stock"]);
+    expect(result.steps[14].stockReplyUsed).toBe(false);
+    expect(result.stockReplies).toBe(1);
+  });
+
+  it("sends up to three follow-ups for step 15", async () => {
+    const session = new FakeSession();
+    const { deps, students } = setup([session], { followups: ["one", "two", "three", "four"] });
+    const result = await runOnce(1, deps);
+
+    expect(session.sent.slice(15)).toEqual(["one", "two", "three"]);
+    expect(result.steps[14].turns.map(turn => turn.kind)).toEqual(["scripted", "followup", "followup", "followup"]);
+    expect(students).toHaveLength(3);
+    expect(students[1]).toContain("Student: one\nDAVAI: Done.");
+  });
+
+  it("stops the follow-ups early when the student has nothing more to say", async () => {
+    const session = new FakeSession();
+    const { deps, students } = setup([session], { followups: ["one", null, "three"] });
+    await runOnce(1, deps);
+
+    expect(session.sent.slice(15)).toEqual(["one"]);
+    expect(students).toHaveLength(2);
+  });
+
+  it("marks a timed-out step not completed with quality 1 and carries on", async () => {
+    const session = new FakeSession(text => text === stepTexts[9] ? { throws: new TimeoutError() } : {});
+    const { deps, judged } = setup([session]);
+    const result = await runOnce(1, deps);
+
+    expect(result.steps[9]).toMatchObject({
+      completed: false, quality: 1, judge: null, judgeFailed: false, judgeReason: "DAVAI did not reply in time"
+    });
+    expect(result.steps[9].turns[0]).toMatchObject({ timedOut: true, reply: "" });
+    expect(session.sent).toContain(stepTexts[10]);
+    expect(judgedFor(judged, 10)).toBe("");
+  });
+
+  it("does not send an errored step to the judge", async () => {
+    const session = new FakeSession(text =>
+      text === stepTexts[2] ? { events: [["Failed to process", "boom"]] } : {});
+    const { deps, judged } = setup([session]);
+    const result = await runOnce(1, deps);
+
+    expect(result.steps[2]).toMatchObject({ completed: false, quality: 1, judgeReason: "DAVAI returned an error" });
+    expect(judged).toHaveLength(13);
+    expect(judgedFor(judged, 3)).toBe("");
+  });
+
+  it("shows the judge the data sent in earlier steps and the template for the graph described", async () => {
+    const session = new FakeSession(text => {
+      if (text === stepTexts[0]) return { events: [["Dataset summary generated", "SUMMARY-MARKER"]] };
+      if (text === stepTexts[4]) return { events: [["Graph data generated", "{\"graphType\":\"scatterPlot\"}"]] };
+      return {};
+    });
+    const { deps, judged } = setup([session]);
+    await runOnce(1, deps);
+
+    const earlier = /<data_davai_was_sent_earlier_in_this_conversation>\n([\s\S]*?)\n<\/data_davai/;
+    expect(earlier.exec(judgedFor(judged, 1))?.[1]).toBe("none");
+    expect(earlier.exec(judgedFor(judged, 2))?.[1]).toBe("SUMMARY-MARKER");
+    expect(earlier.exec(judgedFor(judged, 6))?.[1]).toContain("scatterPlot");
+    expect(judgedFor(judged, 5)).toContain("SCATTER-TEMPLATE");
+  });
+
+  it("retries a lost session once", async () => {
+    const lost = new FakeSession(() => ({ throws: new SessionLostError() }));
+    const good = new FakeSession();
+    const { deps, opened } = setup([lost, good]);
+    const results = await runAll(1, deps);
+
+    expect(opened()).toBe(2);
+    expect(results.map(result => result.run)).toEqual([1]);
+    expect([lost.closed, good.closed]).toEqual([true, true]);
+  });
+
+  it("drops a run after a second loss and goes on to the next", async () => {
+    const lose = () => new FakeSession(() => ({ throws: new SessionLostError() }));
+    const sessions = [lose(), lose(), new FakeSession()];
+    const { deps, opened } = setup(sessions);
+    const results = await runAll(2, deps);
+
+    expect(opened()).toBe(3);
+    expect(results.map(result => result.run)).toEqual([2]);
+    expect(sessions.every(session => session.closed)).toBe(true);
+  });
+
+  it("treats a CODAP state that cannot be read as a lost session", async () => {
+    const session = new FakeSession(undefined, true);
+    const { deps } = setup([session]);
+
+    await expect(runOnce(1, deps)).rejects.toThrow(SessionLostError);
+    expect(session.closed).toBe(true);
+  });
+
+  it("closes the session after a run that fails for another reason, without retrying", async () => {
+    const session = new FakeSession(() => ({ throws: new Error("unexpected") }));
+    const { deps, opened } = setup([session]);
+
+    await expect(runAll(1, deps)).rejects.toThrow("unexpected");
+    expect(opened()).toBe(1);
+    expect(session.closed).toBe(true);
+  });
+});
