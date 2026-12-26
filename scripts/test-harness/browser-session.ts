@@ -51,8 +51,20 @@ async function within<T>(ms: number, work: Promise<T>, onTimeout: () => Error): 
   }
 }
 
+// The plugin fetches credentials from Cognito and STS (src/utils/agentcore-auth.ts) before it opens
+// a WebSocket (src/utils/ws-transport.ts); a failure of either means the backend was not reached.
+const kConnectionError = /^(Failed to fetch|Cognito |STS )|WebSocket|socket not open/;
+
+const errorMessage = (content: string): string => {
+  try {
+    return String(JSON.parse(content).message);
+  } catch {
+    return content;
+  }
+};
+
 const lostConnection = ({ debugEvent, content }: TranscriptEntry) =>
-  debugEvent === "Failed to handle message submit" && /WebSocket|socket not open/i.test(content);
+  debugEvent === "Failed to handle message submit" && kConnectionError.test(errorMessage(content));
 
 export function createSession(link: PluginLink, limits: SessionLimits): DavaiSession {
   const request = (method: HookMethod, arg?: unknown) => within(

@@ -64,6 +64,36 @@ describe("browser session", () => {
     expect(error.message).not.toMatch(/wss|Amz/);
   });
 
+  // The wording of src/utils/agentcore-auth.ts, ws-transport.ts and the browser's fetch.
+  it.each([
+    ["TypeError", "Failed to fetch"],
+    ["TypeError", "Failed to fetch (sts.us-east-1.amazonaws.com)"],
+    ["Error", "Cognito GetId failed: 503 unavailable"],
+    ["Error", "Cognito GetOpenIdToken failed: 400 {}"],
+    ["Error", "STS AssumeRoleWithWebIdentity failed: 403 <ErrorResponse>"],
+    ["Error", "STS response missing credentials"],
+    ["Error", "WebSocket connect timed out"],
+    ["Error", "WebSocket connection failed"],
+    ["Error", "WebSocket closed before opening"],
+    ["Error", "WebSocket closed mid-turn"],
+    ["Error", "socket not open"]
+  ])("is lost when the connection fails with %s: %s", async (name, message) => {
+    const { session, transcript } = setup({
+      send: () => transcript.push(entry("Failed to handle message submit", JSON.stringify({ name, message }, null, 2)))
+    });
+    const error = await session.send("hi").catch(e => e);
+    expect(error).toBeInstanceOf(SessionLostError);
+    expect(error.message).toBe("The connection to the backend was lost");
+  });
+
+  it("is not lost when an error only mentions one of those services further in", async () => {
+    const { session, transcript } = setup({
+      send: () => transcript.push(entry("Failed to handle message submit",
+        JSON.stringify({ name: "Error", message: "model error: Failed to fetch the STS page" })))
+    });
+    await expect(session.send("hi")).resolves.toBeUndefined();
+  });
+
   it("is not lost by other errors, or by a connection error from an earlier turn", async () => {
     const { session, transcript } = setup({
       send: () => transcript.push(entry("Failed to handle message submit", `{"message":"server error"}`))
