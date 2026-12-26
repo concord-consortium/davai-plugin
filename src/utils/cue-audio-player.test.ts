@@ -1,4 +1,4 @@
-import { loadCueBuffers, playCue, cancelAllCues, disposeCuePlayer } from "./cue-audio-player";
+import { loadCueBuffers, playCue, cancelAllCues, cancelCue, disposeCuePlayer } from "./cue-audio-player";
 
 // Mock AudioBufferSourceNode
 const createMockSourceNode = () => {
@@ -30,6 +30,7 @@ const createMockAudioContext = (state: AudioContextState = "running") => {
     }),
     decodeAudioData: jest.fn().mockResolvedValue({ duration: 0.5 } as AudioBuffer),
     destination: {},
+    currentTime: 0,
   };
   return { ctx, mockGainNode, sourceNodes };
 };
@@ -59,15 +60,15 @@ afterEach(() => {
 });
 
 describe("loadCueBuffers", () => {
-  it("fetches and decodes all 5 MP3 files", async () => {
+  it("fetches and decodes all 6 MP3 files", async () => {
     const { ctx } = createMockAudioContext();
     (window as any).AudioContext = jest.fn(() => ctx);
     mockFetchSuccess();
 
     await loadCueBuffers();
 
-    expect(global.fetch).toHaveBeenCalledTimes(5);
-    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(5);
+    expect(global.fetch).toHaveBeenCalledTimes(6);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(6);
   });
 
   it("is idempotent — second call does not re-fetch", async () => {
@@ -78,7 +79,7 @@ describe("loadCueBuffers", () => {
     await loadCueBuffers();
     await loadCueBuffers();
 
-    expect(global.fetch).toHaveBeenCalledTimes(5);
+    expect(global.fetch).toHaveBeenCalledTimes(6);
   });
 
   it("calls audioContext.resume() when context is suspended", async () => {
@@ -125,8 +126,8 @@ describe("loadCueBuffers", () => {
     await loadCueBuffers();
 
     // All 5 fetched, 1 failed, 4 decoded
-    expect(global.fetch).toHaveBeenCalledTimes(5);
-    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(4);
+    expect(global.fetch).toHaveBeenCalledTimes(6);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(5);
     expect(console.warn).toHaveBeenCalledWith(
       expect.stringContaining("cue-audio-player: failed to load"),
       expect.any(Error)
@@ -146,8 +147,8 @@ describe("loadCueBuffers", () => {
 
     await loadCueBuffers();
 
-    expect(global.fetch).toHaveBeenCalledTimes(5);
-    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(4);
+    expect(global.fetch).toHaveBeenCalledTimes(6);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(5);
     expect(console.warn).toHaveBeenCalledWith(
       expect.stringContaining("cue-audio-player: failed to load"),
       expect.objectContaining({ message: expect.stringContaining("HTTP 404") })
@@ -161,7 +162,7 @@ describe("loadCueBuffers", () => {
 
     await loadCueBuffers();
 
-    expect(global.fetch).toHaveBeenCalledTimes(5);
+    expect(global.fetch).toHaveBeenCalledTimes(6);
   });
 });
 
@@ -179,6 +180,18 @@ describe("playCue", () => {
     expect(source.buffer).toEqual({ duration: 0.5 });
     expect(source.connect).toHaveBeenCalledWith(mockGainNode);
     expect(source.start).toHaveBeenCalled();
+  });
+
+  it("starts a delayed cue at that time on the audio clock", async () => {
+    const { ctx, sourceNodes } = createMockAudioContext();
+    ctx.currentTime = 12;
+    (window as any).AudioContext = jest.fn(() => ctx);
+    mockFetchSuccess();
+
+    await loadCueBuffers();
+    playCue("start", 0.1);
+
+    expect(sourceNodes[0].start).toHaveBeenCalledWith(12.1);
   });
 
   it("is a silent no-op when buffers have not been loaded", () => {
@@ -225,6 +238,23 @@ describe("playCue", () => {
 
     expect(sourceNodes).toHaveLength(3);
     sourceNodes.forEach((s) => expect(s.start).toHaveBeenCalled());
+  });
+});
+
+describe("cancelCue", () => {
+  it("stops only the cues with that label, including one that has not started yet", async () => {
+    const { ctx, sourceNodes } = createMockAudioContext();
+    (window as any).AudioContext = jest.fn(() => ctx);
+    mockFetchSuccess();
+
+    await loadCueBuffers();
+    playCue("mean");
+    playCue("start", 0.1);
+
+    cancelCue("start");
+
+    expect(sourceNodes[0].stop).not.toHaveBeenCalled();
+    expect(sourceNodes[1].stop).toHaveBeenCalled();
   });
 });
 
@@ -279,6 +309,6 @@ describe("disposeCuePlayer", () => {
 
     await loadCueBuffers();
 
-    expect(ctx2.decodeAudioData).toHaveBeenCalledTimes(5);
+    expect(ctx2.decodeAudioData).toHaveBeenCalledTimes(6);
   });
 });
