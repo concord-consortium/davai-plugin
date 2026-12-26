@@ -4,7 +4,7 @@
 import { CodapState, GraphState } from "./codap-state";
 import { TurnRecord } from "./types";
 
-export const kChecksVersion = 1;
+export const kChecksVersion = 2;
 export const kStockReply = "Use your best judgment and go ahead.";
 export const kMaxFollowups = 3;
 
@@ -89,6 +89,9 @@ const gaveMeanLifeSpan = ({ turns, first }: StepEvidence) => {
   return turns.some(turn => mentionsNumber(turn.reply, mean, [1, 2]));
 };
 
+// How the plugin answers a sonify_graph call that worked (src/models/assistant-model.ts).
+const kSonifyReady = "is ready to be sonified";
+
 const sonifiedLifeSpan = ({ turns, after }: StepEvidence) => {
   // Later steps can plot LifeSpan against something else; "the lifespan graph" is the one of
   // LifeSpan alone, when there is one.
@@ -96,7 +99,8 @@ const sonifiedLifeSpan = ({ turns, after }: StepEvidence) => {
   const alone = graphs.filter(graph => graph.attributes.length === 1);
   const ids = (alone.length ? alone : graphs).map(graph => String(graph.id));
   return turns.some(turn => turn.toolCalls.some(call =>
-    call.type === "sonify_graph" && ids.includes(String(call.request?.graphID))));
+    call.type === "sonify_graph" && ids.includes(String(call.request?.graphID))
+      && !!call.output?.includes(kSonifyReady)));
 };
 
 const step = (

@@ -24,9 +24,26 @@ const parseOrKeep = (text: string): any => {
   }
 };
 
+// The plugin runs one tool call at a time, so an output answers the call before it.
+function toolCallsFrom(entries: TranscriptEntry[]): ToolCall[] {
+  const calls: ToolCall[] = [];
+  for (const { debugEvent, content } of entries) {
+    if (debugEvent === "Response from server" || debugEvent === "Response to tool output from server") {
+      const response = parseJson(content);
+      if (response?.status === "requires_action") {
+        calls.push({ type: response.type, request: response.request, output: null });
+      }
+    } else if (debugEvent === "Tool output generated" && calls.length) {
+      const output = parseOrKeep(content);
+      calls[calls.length - 1].output = typeof output === "string" ? output : JSON.stringify(output);
+    }
+  }
+  return calls;
+}
+
 export function turnFromEntries(kind: TurnKind, prompt: string, entries: TranscriptEntry[], timedOut: boolean): TurnRecord {
-  const contents = (...events: string[]) =>
-    entries.filter(entry => events.includes(entry.debugEvent)).map(entry => entry.content);
+  const contents = (event: string) =>
+    entries.filter(entry => entry.debugEvent === event).map(entry => entry.content);
   const elapsed = (text: string | undefined) => text === undefined ? null : parseElapsed(text);
 
   const replies = entries.filter(entry => entry.speaker === "DAVAI");
@@ -35,11 +52,6 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
   const usages = contents("Token usage").map(content => parseJson(content) ?? {});
   const priced = usages.every(usage => typeof usage.estCost === "number");
   const total = (key: string) => usages.reduce((sum, usage) => sum + (usage[key] ?? 0), 0);
-
-  const toolCalls: ToolCall[] = contents("Response from server", "Response to tool output from server")
-    .map(parseJson)
-    .filter(response => response?.status === "requires_action")
-    .map(({ type, request }) => ({ type, request }));
 
   const completed = contents("Completed response time");
 
@@ -52,12 +64,14 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     costUsd: priced ? total("estCost") : null,
     inputTokens: total("input_tokens"),
     outputTokens: total("output_tokens"),
-    toolCalls,
+    toolCalls: toolCallsFrom(entries),
     codapRequests: contents("Request sent to CODAP").map(parseJson).filter(request => request !== null),
     codapResponses: contents("Response from CODAP").map(parseOrKeep),
     datasetSummary: contents("Dataset summary generated")[0] ?? null,
     graphData: contents("Graph data generated"),
-    errored: reply === kErrorReply || entries.some(entry => entry.debugEvent.startsWith("Failed to")),
+    // Only these mean the turn itself died. DAVAI is told about a failed tool call and can go on, and
+    // a lost tool output ends up as a failed submit too.
+    errored: reply === kErrorReply || contents("Failed to handle message submit").length > 0,
     timedOut
   };
 }

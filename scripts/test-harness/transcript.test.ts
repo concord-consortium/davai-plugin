@@ -22,7 +22,8 @@ it("builds a turn from a tool-using exchange", () => {
   expect(turn).toMatchObject({ reply: "#### Overview\n\nThis is a dot plot.", firstTokenMs: 5090, completedMs: 7500,
     inputTokens: 300, outputTokens: 60, errored: false, timedOut: false, graphData: ["{\"graphType\":\"dotPlot\"}"] });
   expect(turn.costUsd).toBeCloseTo(0.003);
-  expect(turn.toolCalls).toEqual([{ type: "create_request", request: { action: "get", resource: "dataDisplay[7]" } }]);
+  expect(turn.toolCalls).toEqual(
+    [{ type: "create_request", request: { action: "get", resource: "dataDisplay[7]" }, output: null }]);
 });
 
 it("marks a failed turn and leaves its timing empty", () => {
@@ -46,9 +47,45 @@ it("reads tool calls made after a tool output, CODAP requests, the dataset summa
     e("Debug Log", "Dataset summary generated", "{\"cases\":27}"),
     e("Debug Log", "Failed to handle tool call", "{}"),
     e("DAVAI", "", "Recovered.")], true);
-  expect(turn).toMatchObject({ kind: "followup", prompt: "x", reply: "Recovered.", errored: true, timedOut: true,
+  expect(turn).toMatchObject({ kind: "followup", prompt: "x", reply: "Recovered.", errored: false, timedOut: true,
     datasetSummary: "{\"cases\":27}", codapRequests: [request],
-    toolCalls: [{ type: "get_dataset_summary", request: { dataContext: "Mammals" } }] });
+    toolCalls: [{ type: "get_dataset_summary", request: { dataContext: "Mammals" }, output: null }] });
+});
+
+describe("errored", () => {
+  const erroredWith = (...entries: ReturnType<typeof e>[]) => turnFromEntries("scripted", "x", entries, false).errored;
+
+  it("is not set by a failure that DAVAI answered after", () => {
+    expect(erroredWith(e("Debug Log", "Failed to handle tool call", "{}"), e("DAVAI", "", "Recovered."))).toBe(false);
+    expect(erroredWith(e("Debug Log", "Failed to update graphs", "{}"), e("DAVAI", "", "Done."))).toBe(false);
+    expect(erroredWith(e("DAVAI", "", kErrorReply), e("DAVAI", "", "Recovered."))).toBe(false);
+  });
+
+  it("is set when the turn ended in the error message or its submit failed", () => {
+    expect(erroredWith(e("DAVAI", "", "I'll make the graph."), e("DAVAI", "", kErrorReply))).toBe(true);
+    // A lost tool output is thrown on, so the plugin logs both of these.
+    expect(erroredWith(
+      e("Debug Log", "Failed to send tool output", "{}"),
+      e("Debug Log", "Failed to handle message submit", "{}"))).toBe(true);
+  });
+});
+
+it("gives each tool call the output that answered it", () => {
+  const call = (event: string, type: string, request: object) =>
+    e("Debug Log", event, JSON.stringify({ status: "requires_action", type, request }));
+  const image = [{ type: "image_url", image_url: { url: "[image]" } }];
+  const turn = turnFromEntries("scripted", "x", [
+    call("Response from server", "sonify_graph", { graphID: 7 }),
+    e("Debug Log", "Tool output generated", JSON.stringify("The graph \"7\" is ready to be sonified.")),
+    call("Response to tool output from server", "create_request", { action: "get", resource: "dataDisplay[7]" }),
+    e("Debug Log", "Tool output generated", JSON.stringify(image, null, 2)),
+    call("Response to tool output from server", "get_dataset_summary", { dataContext: "Mammals" })
+  ], true);
+  expect(turn.toolCalls.map(({ type, output }) => [type, output])).toEqual([
+    ["sonify_graph", "The graph \"7\" is ready to be sonified."],
+    ["create_request", JSON.stringify(image)],
+    ["get_dataset_summary", null]
+  ]);
 });
 
 it("keeps what CODAP sent back, parsed when it can be", () => {

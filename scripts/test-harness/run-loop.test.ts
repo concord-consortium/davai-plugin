@@ -2,6 +2,7 @@ import { InstructionSet } from "./instructions";
 import { ModelClient } from "./judge";
 import { runAll, RunDeps, runOnce } from "./run-loop";
 import { kStockReply, steps } from "./steps";
+import { kErrorReply } from "./transcript";
 import { DavaiSession, SessionLostError, TimeoutError, TranscriptEntry } from "./types";
 
 interface Canned { reply?: string; events?: [string, string][]; throws?: Error; }
@@ -90,6 +91,9 @@ const setup = (sessions: FakeSession[], script?: Script) => {
   };
   return { deps, lines, opened: () => opened, ...model };
 };
+
+// What the plugin writes when a turn dies.
+const kFailedTurn: Canned = { events: [["Failed to handle message submit", "{}"]], reply: kErrorReply };
 
 const stepTexts = steps.map(step => step.text);
 const judgedFor = (judged: string[], number: number) =>
@@ -206,8 +210,7 @@ describe("run loop", () => {
   });
 
   it("does not send an errored step to the judge", async () => {
-    const session = new FakeSession(text =>
-      text === stepTexts[2] ? { events: [["Failed to process", "boom"]] } : {});
+    const session = new FakeSession(text => text === stepTexts[2] ? kFailedTurn : {});
     const { deps, judged } = setup([session]);
     const result = await runOnce(1, deps);
 
@@ -219,7 +222,7 @@ describe("run loop", () => {
   const failingAt = (...numbers: number[]) => (text: string): Canned => {
     const number = stepTexts.indexOf(text) + 1;
     if (!numbers.includes(number)) return {};
-    return number % 2 ? { throws: new TimeoutError() } : { events: [["Failed to process", "boom"]] };
+    return number % 2 ? { throws: new TimeoutError() } : kFailedTurn;
   };
 
   it("carries on after two failed steps in a row, however often that happens", async () => {

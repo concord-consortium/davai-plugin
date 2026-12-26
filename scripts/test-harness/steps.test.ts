@@ -70,7 +70,7 @@ describe("steps", () => {
   it("fixes the stock reply, follow-up limit and checks version", () => {
     expect(kStockReply).toBe("Use your best judgment and go ahead.");
     expect(kMaxFollowups).toBe(3);
-    expect(kChecksVersion).toBe(1);
+    expect(kChecksVersion).toBe(2);
   });
 });
 
@@ -107,7 +107,7 @@ describe("every step", () => {
 });
 
 describe("step 1", () => {
-  const summary = { type: "get_dataset_summary", request: {} };
+  const summary = { type: "get_dataset_summary", request: {}, output: "{}" };
   const reply = `The attributes are ${kNames.join(", ").toLowerCase()}.`;
 
   it("passes with a dataset summary and every attribute named", () => {
@@ -276,7 +276,11 @@ describe.each([10, 14])("step %i", step => {
 });
 
 describe("step 11", () => {
-  const sonify = (graphID: number | string) => turn({ toolCalls: [{ type: "sonify_graph", request: { graphID } }] });
+  // The outputs repeat processToolCall in src/models/assistant-model.ts.
+  const kReady = "The graph \"7\" is ready to be sonified. " +
+    "Tell the user they can use the sonification controls to hear it.";
+  const sonify = (graphID: number | string, output: string | null = kReady) =>
+    turn({ toolCalls: [{ type: "sonify_graph", request: { graphID }, output }] });
   const after = withGraphs(graph(7, ["LifeSpan"]), graph(8, ["Diet", "LifeSpan"]), graph(9, ["Mass"]));
 
   it("passes when the LifeSpan graph is sonified", () => {
@@ -288,6 +292,15 @@ describe("step 11", () => {
     expect(completed(11, { after, turns: [sonify(9)] })).toBe(false);
     expect(completed(11, { after, turns: [sonify(8)] })).toBe(false);
     expect(completed(11, { after })).toBe(false);
+  });
+
+  it("fails when the call was refused, threw or was never answered", () => {
+    const refused = "The graph \"7\" is not a numeric scatter plot or univariate dot plot. " +
+      "Tell the user they must select a numeric scatter plot or univariate dot plot to proceed.";
+    for (const output of [refused, "{\"status\":\"error\",\"error\":\"Graph not found\"}", null]) {
+      expect(completed(11, { after, turns: [sonify(7, output)] })).toBe(false);
+    }
+    expect(completed(11, { after, turns: [sonify(7, refused), sonify(7)] })).toBe(true);
   });
 
   it("accepts another graph showing LifeSpan when none shows it alone", () => {

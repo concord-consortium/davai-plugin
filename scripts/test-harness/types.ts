@@ -10,7 +10,11 @@ export class TimeoutError extends Error {}
 export class SessionLostError extends Error {}       // page crash or backend connection lost
 
 export type TurnKind = "scripted" | "stock" | "followup";
-export interface ToolCall { type: string; request: any; }   // type: create_request | get_dataset_summary | sonify_graph
+export interface ToolCall {
+  type: string;                                      // create_request | get_dataset_summary | sonify_graph
+  request: any;
+  output: string | null;                             // what the plugin told the model, or null if the call was not answered
+}
 export interface TurnRecord {
   kind: TurnKind; prompt: string; reply: string;
   firstTokenMs: number | null; completedMs: number | null;
