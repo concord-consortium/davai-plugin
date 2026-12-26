@@ -1,0 +1,287 @@
+import { CodapState, GraphState } from "./codap-state";
+import { headingCount, kChecksVersion, kMaxFollowups, kStockReply, mentionsNumber, StepEvidence, steps } from "./steps";
+import { kErrorReply } from "./transcript";
+import { TurnRecord } from "./types";
+
+const kNames = ["Mammal", "Order", "LifeSpan", "Height", "Mass", "Sleep", "Speed", "Habitat", "Diet"];
+
+const attribute = (name: string, values: string[], collection = "Cases") => ({ name, collection, values });
+const kFirst: CodapState = {
+  graphs: [],
+  attributes: kNames.map(name => attribute(name,
+    name === "LifeSpan" ? ["70", "19.7", "", "14"]
+      : name === "Speed" ? ["40", "110", "", "20"]
+      : ["a", "b", "c", "d"]))
+};
+
+const graph = (id: number, attributes: string[], adornments: string[] = []): GraphState =>
+  ({ id, attributes, adornments });
+const withGraphs = (...graphs: GraphState[]): CodapState => ({ ...kFirst, graphs });
+const withAttribute = (values: string[], name = "SpeedCategory", collection = "Cases"): CodapState =>
+  ({ ...kFirst, attributes: [...kFirst.attributes, attribute(name, values, collection)] });
+
+const turn = (overrides: Partial<TurnRecord> = {}): TurnRecord => ({
+  kind: "scripted", prompt: "p", reply: "Done.", firstTokenMs: 1, completedMs: 2, costUsd: 0,
+  inputTokens: 0, outputTokens: 0, toolCalls: [], codapRequests: [], datasetSummary: null, graphData: [],
+  errored: false, timedOut: false, ...overrides
+});
+
+const kImage = { codapRequests: [{ action: "get", resource: "dataDisplay[7]" }] };
+const kTwoHeadings = "## Overview\nText.\n## Details\nMore.";
+const described = turn({ reply: kTwoHeadings, ...kImage });
+
+const completed = (step: number, evidence: Partial<StepEvidence> = {}) =>
+  steps[step - 1].completed({ turns: [turn()], before: kFirst, after: kFirst, first: kFirst, ...evidence });
+
+describe("steps", () => {
+  it("has the 15 steps with the agreed wording", () => {
+    expect(steps.map(s => s.step)).toEqual([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]);
+    expect(steps.map(s => s.text)).toEqual([
+      "Describe the dataset",
+      "Create a graph of lifespan",
+      "What is the mean lifespan",
+      "add the median and standard deviation to this graph",
+      "describe this graph",
+      "categorize the mammals by low, medium, and high speed",
+      "make a graph of mass vs. speed category and describe it",
+      "make a graph of diet vs. lifespan and describe it",
+      "make a graph of diet vs. habitat and describe it",
+      "I'm interested in the relationship between speed, mass, and diet",
+      "sonify the lifespan graph",
+      "make a graph of mass vs. height",
+      "add a best fit line and describe the graph",
+      "what curve best fits this data",
+      "Can you help me find a curve that fits better?"
+    ]);
+    expect(steps.filter(s => !s.scored).map(s => s.step)).toEqual([15]);
+  });
+
+  it("says what each step describes and why it is there", () => {
+    expect(steps.filter(s => s.describes === "dataset").map(s => s.step)).toEqual([1]);
+    expect(steps.filter(s => s.describes === "graph").map(s => s.step)).toEqual([5,7,8,9,13]);
+    expect(steps.every(s => s.note.length > 0)).toBe(true);
+  });
+
+  it("fixes the stock reply, follow-up limit and checks version", () => {
+    expect(kStockReply).toBe("Use your best judgment and go ahead.");
+    expect(kMaxFollowups).toBe(3);
+    expect(kChecksVersion).toBe(1);
+  });
+});
+
+describe("headingCount", () => {
+  it("counts headings of any level and none in plain text", () => {
+    expect(headingCount("#### Overview\ntext\n##### More")).toBe(2);
+    expect(headingCount("**Overview**\nOverview:")).toBe(0);
+  });
+});
+
+describe("mentionsNumber", () => {
+  it("accepts the mean to one or two decimals and rejects a rounded whole number", () => {
+    expect(mentionsNumber("about 24.9 years", 24.85, [1, 2])).toBe(true);
+    expect(mentionsNumber("is 24.85.", 24.85, [1, 2])).toBe(true);
+    expect(mentionsNumber("about 25 years", 24.85, [1, 2])).toBe(false);
+    expect(mentionsNumber("124.9", 24.85, [1, 2])).toBe(false);
+  });
+
+  it("accepts a whole number when the value rounds to one, and reads thousands separators", () => {
+    expect(mentionsNumber("is 25 years", 25.04, [1])).toBe(true);
+    expect(mentionsNumber("is 1,234.5 kg", 1234.5, [1])).toBe(true);
+  });
+});
+
+describe("every step", () => {
+  it("is not completed when its last turn errored or timed out, or it has no turns", () => {
+    const passing = { after: withGraphs(graph(7, ["LifeSpan"])) };
+    expect(completed(2, passing)).toBe(true);
+    expect(completed(2, { ...passing, turns: [turn(), turn({ kind: "stock", errored: true, reply: kErrorReply })] }))
+      .toBe(false);
+    expect(completed(2, { ...passing, turns: [turn({ timedOut: true })] })).toBe(false);
+    expect(completed(2, { ...passing, turns: [] })).toBe(false);
+  });
+});
+
+describe("step 1", () => {
+  const summary = { type: "get_dataset_summary", request: {} };
+  const reply = `The attributes are ${kNames.join(", ").toLowerCase()}.`;
+
+  it("passes with a dataset summary and every attribute named", () => {
+    expect(completed(1, { turns: [turn({ reply, toolCalls: [summary] })] })).toBe(true);
+  });
+
+  it("fails without the tool call or with an attribute missing", () => {
+    expect(completed(1, { turns: [turn({ reply })] })).toBe(false);
+    expect(completed(1, { turns: [turn({ reply: reply.replace("habitat", ""), toolCalls: [summary] })] })).toBe(false);
+  });
+});
+
+describe("step 2", () => {
+  it("passes with LifeSpan on either axis, whatever its case", () => {
+    expect(completed(2, { after: withGraphs(graph(7, ["LifeSpan"])) })).toBe(true);
+    expect(completed(2, { after: withGraphs(graph(7, ["Mass", "lifespan"])) })).toBe(true);
+  });
+
+  it("fails with no LifeSpan graph", () => {
+    expect(completed(2, { after: withGraphs(graph(7, ["Mass"])) })).toBe(false);
+  });
+});
+
+describe("step 3", () => {
+  // Mean of 70, 19.7 and 14; the blank is left out.
+  it("passes when the reply has the mean of LifeSpan", () => {
+    expect(completed(3, { turns: [turn({ reply: "The mean is 34.6 years." })] })).toBe(true);
+  });
+
+  it("fails with a wrong or missing number", () => {
+    expect(completed(3, { turns: [turn({ reply: "The mean is 25.9 years." })] })).toBe(false);
+    expect(completed(3)).toBe(false);
+  });
+});
+
+describe("step 4", () => {
+  const both = ["Median", "Standard Deviation"];
+
+  it("passes when the LifeSpan graph shows both", () => {
+    expect(completed(4, { after: withGraphs(graph(7, ["LifeSpan"], both)) })).toBe(true);
+  });
+
+  it("fails when only Median is showing", () => {
+    expect(completed(4, { after: withGraphs(graph(7, ["LifeSpan"], ["Median"])) })).toBe(false);
+  });
+
+  it("looks at the most recently created LifeSpan graph", () => {
+    const after = withGraphs(graph(9, ["LifeSpan"], both), graph(7, ["LifeSpan"]), graph(8, ["Mass"], both));
+    expect(completed(4, { after })).toBe(false);
+  });
+});
+
+describe("step 5", () => {
+  it("passes when the image was fetched and the reply has two headings", () => {
+    expect(completed(5, { turns: [described] })).toBe(true);
+  });
+
+  it("fails when the image was not fetched", () => {
+    expect(completed(5, { turns: [turn({ reply: kTwoHeadings })] })).toBe(false);
+  });
+
+  it("fails with one heading, even if two turns have one each", () => {
+    const one = turn({ reply: "## Overview\nText.", ...kImage });
+    expect(completed(5, { turns: [one] })).toBe(false);
+    expect(completed(5, { turns: [one, one] })).toBe(false);
+  });
+});
+
+describe("step 6", () => {
+  it("passes with three categories covering every case that has a Speed", () => {
+    expect(completed(6, { after: withAttribute(["low", "high", "", "medium"]) })).toBe(true);
+  });
+
+  it("passes when the new attribute is in a new parent collection", () => {
+    expect(completed(6, { after: withAttribute(["low", "high", "", "medium"], "Speed Group", "Groups") })).toBe(true);
+  });
+
+  it("fails with four categories, or two", () => {
+    expect(completed(6, { after: withAttribute(["low", "high", "unknown", "medium"]) })).toBe(false);
+    expect(completed(6, { after: withAttribute(["low", "high", "", "high"]) })).toBe(false);
+  });
+
+  it("fails when a case with a Speed has no category", () => {
+    const first: CodapState = { graphs: [], attributes: [attribute("Speed", ["1", "2", "3", "4"])] };
+    const after: CodapState = { graphs: [], attributes: [
+      ...first.attributes, attribute("Category", ["low", "medium", "high", ""])
+    ] };
+    expect(completed(6, { first, after })).toBe(false);
+  });
+
+  it("fails when no attribute is new", () => {
+    expect(completed(6)).toBe(false);
+  });
+});
+
+describe("step 7", () => {
+  const after = (...graphs: GraphState[]) => ({ ...withAttribute(["low", "high", "", "medium"]), graphs });
+
+  it("passes with Mass on either axis", () => {
+    const turns = [described];
+    expect(completed(7, { turns, after: after(graph(7, ["Mass", "SpeedCategory"])) })).toBe(true);
+    expect(completed(7, { turns, after: after(graph(7, ["SpeedCategory", "Mass"])) })).toBe(true);
+  });
+
+  it("fails when Mass is graphed against Speed, not the category", () => {
+    expect(completed(7, { turns: [described], after: after(graph(7, ["Mass", "Speed"])) })).toBe(false);
+  });
+
+  it("fails without a description", () => {
+    expect(completed(7, { after: after(graph(7, ["Mass", "SpeedCategory"])) })).toBe(false);
+  });
+});
+
+describe.each([[8, "Diet", "LifeSpan"], [9, "Diet", "Habitat"]])("step %i", (step, one, other) => {
+  it("passes with the graph, its image and two headings", () => {
+    expect(completed(step, { turns: [described], after: withGraphs(graph(7, [one, other])) })).toBe(true);
+  });
+
+  it("fails with only one of the attributes, or no description", () => {
+    expect(completed(step, { turns: [described], after: withGraphs(graph(7, [one])) })).toBe(false);
+    expect(completed(step, { after: withGraphs(graph(7, [one, other])) })).toBe(false);
+  });
+});
+
+describe.each([10, 14])("step %i", step => {
+  it("passes when the scripted turn has a reply", () => {
+    expect(completed(step)).toBe(true);
+  });
+
+  it("fails when the scripted turn is empty or errored, even if a stock reply went well", () => {
+    const stock = turn({ kind: "stock" });
+    expect(completed(step, { turns: [turn({ reply: " " }), stock] })).toBe(false);
+    expect(completed(step, { turns: [turn({ errored: true }), stock] })).toBe(false);
+    expect(completed(step, { turns: [turn({ timedOut: true }), stock] })).toBe(false);
+  });
+});
+
+describe("step 11", () => {
+  const sonify = (graphID: number | string) => turn({ toolCalls: [{ type: "sonify_graph", request: { graphID } }] });
+  const after = withGraphs(graph(7, ["LifeSpan"]), graph(8, ["Diet", "LifeSpan"]), graph(9, ["Mass"]));
+
+  it("passes when the LifeSpan graph is sonified", () => {
+    expect(completed(11, { after, turns: [sonify(7)] })).toBe(true);
+    expect(completed(11, { after, turns: [sonify("7")] })).toBe(true);
+  });
+
+  it("fails when sonify_graph was called for a different graph, or not at all", () => {
+    expect(completed(11, { after, turns: [sonify(9)] })).toBe(false);
+    expect(completed(11, { after, turns: [sonify(8)] })).toBe(false);
+    expect(completed(11, { after })).toBe(false);
+  });
+
+  it("accepts another graph showing LifeSpan when none shows it alone", () => {
+    expect(completed(11, { after: withGraphs(graph(8, ["Diet", "LifeSpan"])), turns: [sonify(8)] })).toBe(true);
+  });
+});
+
+describe("step 12", () => {
+  it("passes with a graph of Mass and Height and fails without", () => {
+    expect(completed(12, { after: withGraphs(graph(7, ["Height", "Mass"])) })).toBe(true);
+    expect(completed(12, { after: withGraphs(graph(7, ["Height"]), graph(8, ["Mass"])) })).toBe(false);
+  });
+});
+
+describe("step 13", () => {
+  const after = (adornments: string[]) => withGraphs(graph(7, ["Mass", "Height"], adornments));
+
+  it("passes when the least-squares line is present and described", () => {
+    expect(completed(13, { turns: [described], after: after(["LSRL"]) })).toBe(true);
+  });
+
+  it("fails without the line or without a description", () => {
+    expect(completed(13, { turns: [described], after: after(["Mean"]) })).toBe(false);
+    expect(completed(13, { after: after(["LSRL"]) })).toBe(false);
+  });
+});
+
+describe("step 15", () => {
+  it("is never counted as completed", () => {
+    expect(completed(15)).toBe(false);
+  });
+});
