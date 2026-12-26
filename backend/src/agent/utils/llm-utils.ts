@@ -5,13 +5,13 @@ import { ChatOpenAI } from "@langchain/openai";
 import { START, END, StateGraph, Annotation } from "@langchain/langgraph";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
-import { BaseMessage, SystemMessage, trimMessages } from "@langchain/core/messages";
+import { BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { MemorySaver } from "@langchain/langgraph";
 import { instructions } from "../text/instructions.js";
+import { descriptionGuidance } from "../text/description-templates.js";
 import { codapApiDoc } from "../text/codap-api-documentation.js";
 import { extractToolCalls, toolCallResponse, tools } from "./tool-utils.js";
-import { tokenCounter } from "./utils.js";
-import { MAX_TOKENS } from "../constants.js";
+import { trimHistory } from "./utils.js";
 import { getAnthropicKey, getGoogleKey, getOpenAIKey } from "./env-utils.js";
 
 // In-VM checkpointer: conversation state lives in this microVM's memory for the
@@ -21,11 +21,13 @@ const checkpointer = new MemorySaver();
 
 let llmInstances: Record<string, any> = {};
 
-// The system prompt is split at a cache boundary: the stable prefix (instructions +
-// API doc — identical for every request) versus the per-request CODAP state. Built as
-// plain strings, not a ChatPromptTemplate, so the API doc's braces need no escaping
+// The system prompt is split at a cache boundary: the stable prefix (instructions,
+// description templates and API doc — identical for every request) versus the
+// per-request CODAP state. Built as plain strings, not a ChatPromptTemplate, so the API doc's braces need no escaping
 // and Anthropic's cache_control content blocks can be attached directly.
 const STABLE_SYSTEM_PREFIX = `${instructions}
+
+${descriptionGuidance}
 
       ### CODAP API documentation:
       ${codapApiDoc}`;
@@ -76,6 +78,9 @@ const isAnthropicEffortModel = (id: string) => !/^claude-haiku-[1-4](?:-|$)/.tes
 // Setting thinking explicitly also matters on its own: @langchain/anthropic otherwise
 // assumes thinking is disabled and refuses the xhigh and max effort levels.
 const isAnthropicSignedThinkingModel = (id: string) => /^claude-[a-z]+(?:-[a-z]+)*-(?:[5-9]|\d{2,})(?:-|$)/.test(id);
+// Thinking counts against the output limit, so the limit has to cover both the thinking and
+// the reply. The library's default left no room for a reply after a long think.
+const kAnthropicMaxOutputTokens = 16000;
 const kThinkingBindingBeta = "thinking-binding-controls-2026-08-01";
 const kDropMismatchedThinking = {
   type: "adaptive",
@@ -129,6 +134,7 @@ export const createModelInstance = async (llm: string, effort?: string) => {
     return new ChatAnthropic({
       model: id,
       apiKey,
+      maxTokens: kAnthropicMaxOutputTokens,
       ...(effort && isAnthropicEffortModel(id) ? { outputConfig: { effort: effort as any } } : {}),
       ...(isAnthropicSignedThinkingModel(id) ? {
         thinking: kDropMismatchedThinking as any,
@@ -160,16 +166,7 @@ const callModel = async (state: any, modelConfig: any) => {
   const { llmId, effort } = modelConfig.configurable;
   const llm = await getOrCreateModelInstance(llmId, effort);
 
-  // Use the trimmer to ensure we don't send too much to the model
-  // The trimmer is used to limit the number of tokens in the conversation history.
-  const trimmer = trimMessages({
-    maxTokens: MAX_TOKENS,
-    strategy: "last",
-    tokenCounter,
-    includeSystem: true,
-    allowPartial: true,
-  });
-  const trimmedMessages = await trimmer.invoke(state.messages);
+  const trimmedMessages = await trimHistory(state.messages);
 
   const { provider } = JSON.parse(llmId);
   const systemMessage = buildSystemMessage(provider, state.dataContexts, state.graphs);

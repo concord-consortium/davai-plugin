@@ -4,7 +4,9 @@ import { codapInterface } from "@concord-consortium/codap-plugin-api";
 import { DAVAI_SPEAKER, DEBUG_SPEAKER, USER_SPEAKER, WEBGPU_UNAVAILABLE_MESSAGE } from "../constants";
 import { appendedText } from "../utils/stream-utils";
 import { formatJsonMessage, formatElapsedTime } from "../utils/utils";
-import { getDataContexts, getGraphAttrData, getGraphByID, getTrimmedGraphDetails, sendCODAPRequest } from "../utils/codap-api-utils";
+import {
+  getDataContexts, getDatasetSummary, getGraphByID, getGraphData, getTrimmedGraphDetails, sendCODAPRequest
+} from "../utils/codap-api-utils";
 import { isGraphSonifiable } from "../utils/graph-sonification-utils";
 import { ChatTranscriptModel } from "./chat-transcript-model";
 import { IToolCallData, IToolRequestError, IMessageResponse, ToolOutput } from "../types";
@@ -352,16 +354,26 @@ export const AssistantModel = types
           const graphID = graphIdMatch?.[1];
 
           if (res.values?.exportDataUri && graphID) {
-              // Send data for the attributes on the graph for additional context
-            const graphData = yield getGraphAttrData(graphID);
+            // The image shows the graph's shape; every number has to come from the plotted
+            // points, which a picture can only approximate.
+            const graphData = yield getGraphData(graphID);
+            self.addDbgMsg("Graph data generated", formatJsonMessage(graphData));
             return [
-              { type: "text", text: "Describe this image of the graph for the user."},
+              { type: "text", text: "This is the image of the graph."},
               { type: "image_url", image_url: { url: res.values.exportDataUri } },
-              { type: "text", text: `Here is data about the graph in the image. Use it to improve your description. ${JSON.stringify(graphData)}`}
+              { type: "text", text: `Take every number you give from this data, not from the image. ${JSON.stringify(graphData)}`}
             ];
           } else {
             return JSON.stringify(res);
           }
+        } else if (data.type === "get_dataset_summary") {
+          const dataContext = data.request.dataContext;
+          if (typeof dataContext !== "string" || dataContext.trim() === "") {
+            throw new Error("Invalid or missing dataContext");
+          }
+          const summary = yield getDatasetSummary(dataContext);
+          self.addDbgMsg("Dataset summary generated", formatJsonMessage(summary));
+          return JSON.stringify(summary);
         } else if (data.type === "sonify_graph") {
           const root = getRoot(self) as any;
           if (typeof data.request.graphID === "undefined") {

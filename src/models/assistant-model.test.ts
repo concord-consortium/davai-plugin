@@ -50,6 +50,8 @@ jest.mock("../utils/codap-api-utils", () => ({
   // create_graph tool's refreshGraphs wiring must trigger — separate from getTrimmedGraphDetails
   // above, which only backs the assistant's own graph list (self.graphs, for name resolution).
   getGraphDetails: jest.fn().mockResolvedValue([]),
+  getDatasetSummary: jest.fn(),
+  getGraphData: jest.fn(),
 }));
 
 import { codapInterface } from "@concord-consortium/codap-plugin-api";
@@ -58,7 +60,9 @@ import { WsTransport } from "../utils/ws-transport";
 import { runLocalTurn } from "../utils/local-llm/local-llm-loop";
 import { dispatchTool } from "../utils/local-llm/tools";
 import { buildSchemaDigest, buildGraphSeed } from "../utils/local-llm/local-llm-prefetch";
-import { getTrimmedGraphDetails, getGraphDetails } from "../utils/codap-api-utils";
+import {
+  getDatasetSummary, getGraphData, getTrimmedGraphDetails, getGraphDetails
+} from "../utils/codap-api-utils";
 
 const WsTransportMock = WsTransport as unknown as jest.Mock;
 
@@ -1872,5 +1876,67 @@ describe("session usage accumulation", () => {
     const dbg = store.transcriptStore.messages.filter(
       (m: any) => m.messageContent.description === "Token usage");
     expect(dbg).toHaveLength(1);
+  });
+});
+
+describe("data computed for descriptions", () => {
+  let errorSpy: jest.SpyInstance;
+  beforeEach(() => { errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined); });
+  afterEach(() => { errorSpy.mockRestore(); jest.clearAllMocks(); });
+
+  const summaryCall = (request: any) =>
+    ({ tool_call_id: "call-1", type: "get_dataset_summary", request } as any);
+  const debugDescriptions = (store: any) => store.transcriptStore.messages.map((m: any) => m.messageContent.description);
+
+  it("answers get_dataset_summary with the summary as JSON", async () => {
+    const summary = { name: "Mammals", title: "Mammals", collections: [] };
+    (getDatasetSummary as jest.Mock).mockResolvedValueOnce(summary);
+    const store = createStore();
+
+    const output = await store.processToolCall(summaryCall({ dataContext: "Mammals" }));
+
+    expect(getDatasetSummary).toHaveBeenCalledWith("Mammals");
+    expect(output).toBe(JSON.stringify(summary));
+    expect(debugDescriptions(store)).toContain("Dataset summary generated");
+  });
+
+  it("answers get_dataset_summary with an error when the data context is missing", async () => {
+    (getDatasetSummary as jest.Mock).mockRejectedValueOnce(new Error("Data context not found: Nope"));
+    const output = await createStore().processToolCall(summaryCall({ dataContext: "Nope" }));
+    expect(output).toBe(JSON.stringify({ status: "error", error: "Data context not found: Nope" }));
+  });
+
+  it("answers get_dataset_summary with an error when the request has no dataContext", async () => {
+    const output = await createStore().processToolCall(summaryCall({}));
+    expect(output).toBe(JSON.stringify({ status: "error", error: "Invalid or missing dataContext" }));
+    expect(getDatasetSummary).not.toHaveBeenCalled();
+  });
+
+  const imageCall = { tool_call_id: "call-2", type: "create_request",
+    request: { action: "get", resource: "dataDisplay[7]" } } as any;
+
+  it("sends graph data with the graph image", async () => {
+    const graphData = { graphType: "dotPlot", caseCount: 2, points: [{ x: 1 }, { x: 2 }] };
+    (codapInterface.sendRequest as jest.Mock).mockResolvedValueOnce(
+      { success: true, values: { exportDataUri: "data:image/png;base64,AAAA" } });
+    (getGraphData as jest.Mock).mockResolvedValueOnce(graphData);
+
+    const output: any = await createStore().processToolCall(imageCall);
+
+    expect(getGraphData).toHaveBeenCalledWith("7");
+    expect(output[1]).toEqual({ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } });
+    expect(output[2]).toEqual({ type: "text",
+      text: `Take every number you give from this data, not from the image. ${JSON.stringify(graphData)}` });
+  });
+
+  it("sends the error object, not null, when graph data is unavailable", async () => {
+    (codapInterface.sendRequest as jest.Mock).mockResolvedValueOnce(
+      { success: true, values: { exportDataUri: "data:image/png;base64,AAAA" } });
+    (getGraphData as jest.Mock).mockResolvedValueOnce({ error: "graph data unavailable" });
+
+    const output: any = await createStore().processToolCall(imageCall);
+
+    expect(output[2].text.endsWith('{"error":"graph data unavailable"}')).toBe(true);
+    expect(output[2].text).not.toContain("null");
   });
 });

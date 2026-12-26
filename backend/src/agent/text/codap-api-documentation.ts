@@ -893,9 +893,9 @@ When there are multiple subplots due to categorical splits, you need to supply c
   "values": {
     "type": "Movable Value",
     "values": [
-      ["{\"Diet\":\"both\"}", 5],
-      ["{\"Diet\":\"meat\"}", 6.5],
-      ["{\"Diet\":\"plants\"}", 3]
+      ["{\\"Diet\\":\\"both\\"}", 5],
+      ["{\\"Diet\\":\\"meat\\"}", 6.5],
+      ["{\\"Diet\\":\\"plants\\"}", 3]
     ]
   }
 }
@@ -908,15 +908,15 @@ When there are multiple subplots due to categorical splits, you need to supply c
   "values": {
     "type": "Movable Value",
     "values": [
-      ["{\"Diet\":\"both\", \"Habitat\":\"both\"}", 5],
-      ["{\"Diet\":\"both\", \"Habitat\":\"land\"}", 10],
-      ["{\"Diet\":\"both\", \"Habitat\":\"water\"}", 15],
-      ["{\"Diet\":\"meat\", \"Habitat\":\"both\"}", 20],
-      ["{\"Diet\":\"meat\", \"Habitat\":\"land\"}", 25],
-      ["{\"Diet\":\"meat\", \"Habitat\":\"water\"}", 30],
-      ["{\"Diet\":\"plants\", \"Habitat\":\"both\"}", 35],
-      ["{\"Diet\":\"plants\", \"Habitat\":\"land\"}", 40],
-      ["{\"Diet\":\"plants\", \"Habitat\":\"water\"}", 45]
+      ["{\\"Diet\\":\\"both\\", \\"Habitat\\":\\"both\\"}", 5],
+      ["{\\"Diet\\":\\"both\\", \\"Habitat\\":\\"land\\"}", 10],
+      ["{\\"Diet\\":\\"both\\", \\"Habitat\\":\\"water\\"}", 15],
+      ["{\\"Diet\\":\\"meat\\", \\"Habitat\\":\\"both\\"}", 20],
+      ["{\\"Diet\\":\\"meat\\", \\"Habitat\\":\\"land\\"}", 25],
+      ["{\\"Diet\\":\\"meat\\", \\"Habitat\\":\\"water\\"}", 30],
+      ["{\\"Diet\\":\\"plants\\", \\"Habitat\\":\\"both\\"}", 35],
+      ["{\\"Diet\\":\\"plants\\", \\"Habitat\\":\\"land\\"}", 40],
+      ["{\\"Diet\\":\\"plants\\", \\"Habitat\\":\\"water\\"}", 45]
     ]
   }
 }
@@ -945,8 +945,8 @@ Receive:
     "id": "ADRNuDEIIJzsJwXO",
     "isVisible": true,
     "type": "Region of Interest",
-    "primary": "{\"extent\":10,\"position\":0}",
-    "secondary": "{\"extent\":\"50%\",\"position\":\"20%\"}"
+    "primary": "{\\"extent\\":10,\\"position\\":0}",
+    "secondary": "{\\"extent\\":\\"50%\\",\\"position\\":\\"20%\\"}"
   }
 }
 \`\`\`
@@ -1005,9 +1005,9 @@ When there are multiple subplots due to categorical splits, you need to supply c
   "values": {
     "type": "Movable Value",
     "values": [
-      ["{\"Diet\":\"both\"}", 10],
-      ["{\"Diet\":\"meat\"}", 20],
-      ["{\"Diet\":\"plants\"}", 30]
+      ["{\\"Diet\\":\\"both\\"}", 10],
+      ["{\\"Diet\\":\\"meat\\"}", 20],
+      ["{\\"Diet\\":\\"plants\\"}", 30]
     ]
   }
 }

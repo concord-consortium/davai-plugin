@@ -52,6 +52,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { buildSystemMessage, createModelInstance, getOrCreateModelInstance } from "./llm-utils";
+import { descriptionGuidance } from "../text/description-templates";
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -78,6 +79,23 @@ describe("buildSystemMessage (Anthropic prompt caching)", () => {
     expect(blocks[1].text).toContain("### Current CODAP Graphs:");
     // The volatile data must not leak into the cached block.
     expect(blocks[0].text).not.toContain("Mammals");
+  });
+
+  it("puts the description guidance in the cached block, between the instructions and the API documentation", () => {
+    const cached = (buildSystemMessage("Anthropic", dataContexts, graphs).content as any[])[0].text as string;
+    const guidanceAt = cached.indexOf(descriptionGuidance);
+    expect(cached.indexOf("### Role Description")).toBeGreaterThanOrEqual(0);
+    expect(guidanceAt).toBeGreaterThan(cached.indexOf("### Role Description"));
+    expect(cached.indexOf("### CODAP API documentation:")).toBeGreaterThan(guidanceAt + descriptionGuidance.length - 1);
+  });
+
+  it("describes a graph only when asked, and then from the templates", () => {
+    const cached = (buildSystemMessage("Anthropic", dataContexts, graphs).content as any[])[0].text as string;
+    expect(cached).toContain(
+      "- If successful, tell the user briefly what graph was created. Don't describe it unless they ask.");
+    expect(cached).not.toContain("- If successful, describe the graph");
+    expect(cached).toContain("Take every number from the graph data sent with the image, not from the image.");
+    expect(cached).not.toContain("prepare a response that describes what the graph looks like");
   });
 
   it("gives other providers a single plain-string system message", () => {
@@ -138,6 +156,14 @@ describe("createModelInstance", () => {
     expect(callArgs.topP).toBeUndefined();
     expect(callArgs.topK).toBeUndefined();
     expect(callArgs.invocationKwargs).toBeUndefined();
+  });
+
+  it("gives Anthropic models room to think and still answer", async () => {
+    // Thinking counts against the output limit. At the library's default limit a turn that
+    // needs a lot of thinking used it all up and came back with no text.
+    await createModelInstance(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
+    const args = (ChatAnthropic as unknown as jest.Mock).mock.calls[0][0];
+    expect(args.maxTokens).toBe(16000);
   });
 
   // Each thinking block these models return is signed against the system prompt it was made

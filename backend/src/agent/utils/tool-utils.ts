@@ -22,6 +22,15 @@ const createRequestJsonSchema = {
   additionalProperties: false,
 } as const;
 
+const getDatasetSummaryJsonSchema = {
+  type: "object",
+  properties: {
+    dataContext: { type: "string" },
+  },
+  required: ["dataContext"],
+  additionalProperties: false,
+} as const;
+
 const sonifyGraphJsonSchema = {
   type: "object",
   properties: {
@@ -107,7 +116,28 @@ export const sonifyGraphTool = tool(
   }
 );
 
-export const tools: SimpleTool[] = [createRequestTool as any, sonifyGraphTool as any];
+// The plugin computes the summary from CODAP's cases; the server only passes the name on.
+// Arguments are schema-validated before this runs, and toolCallResponse turns a validation
+// failure or a throw here into an answerable error result.
+export const getDatasetSummaryTool = tool(
+  async (rawArgs: unknown) => {
+    const { dataContext } = normalizeArgs<{ dataContext?: unknown }>(rawArgs);
+    const name = typeof dataContext === "string" ? dataContext.trim() : "";
+    if (!name) throw new Error("Invalid or missing dataContext");
+    return JSON.stringify({ dataContext: name });
+  },
+  {
+    name: "get_dataset_summary",
+    description: "Get a summary of a dataset for describing it: the number of cases at each level, " +
+      "and each attribute's type, unit, range or categories, and number of missing values. " +
+      "Use this instead of requesting the dataset's cases.",
+    schema: getDatasetSummaryJsonSchema as any,
+  }
+);
+
+export const tools: SimpleTool[] = [
+  createRequestTool as any, sonifyGraphTool as any, getDatasetSummaryTool as any
+];
 
 export const toolCallResponse = async (toolCall: any) => {
   try {

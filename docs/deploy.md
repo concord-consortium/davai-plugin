@@ -33,6 +33,7 @@ Frontend and backend promote through **separate** paths, and there is no atomic 
 
 - **Frontend:** run the Release workflow with an earlier tag, no earlier than `v0.8.0`. That is the first release that runs on AgentCore.
 - **`v0.7.3` and earlier** can't be rolled back to. They call the SAM server, which was deleted in December 2026. Fix forward with a new release instead.
+- **Rolling the frontend back past the release that added description templates** also needs the backend rolled back. Older plugin versions can't answer the backend's dataset summary request, so dataset descriptions fail.
 - **Backend:** run `./infra/promote.sh` with the previous runtime version.
 
 ## AWS Access
