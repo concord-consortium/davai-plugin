@@ -1,4 +1,4 @@
-import { playCue } from "../utils/cue-audio-player";
+import { cancelAllCues, playCue } from "../utils/cue-audio-player";
 import { kStartCueTime, TransportManager } from "./transport-manager";
 
 jest.mock("../utils/cue-audio-player", () => ({
@@ -134,6 +134,39 @@ describe("TransportManager cues", () => {
     expect(cuesPlayed()).toEqual(["start", "start"]);
     // The callback runs 0.1 s early, and the cue is told to wait out the difference.
     expect((playCue as jest.Mock).mock.calls[0][1]).toBeCloseTo(0.1);
+  });
+
+  it("ends playback when looping is turned off during the gap before the next pass", () => {
+    // By then the point where a non-looping sonification pauses has gone by, so a pause
+    // scheduled there would never fire and playback would run on in silence.
+    mockTransport.loop = true;
+    manager.setLooping(true);
+    manager.playPause();
+    transportBecomes("started", 0);
+    mockTransport.seconds = manager.duration + 0.15 + kStartCueTime / 2;
+    mockTransport.pause.mockClear();
+    (cancelAllCues as jest.Mock).mockClear();
+
+    mockTransport.loop = false;
+    manager.setLooping(false);
+
+    expect(mockTransport.pause).toHaveBeenCalledTimes(1);
+    // The "start" cue for the pass that will not happen is cut off.
+    expect(cancelAllCues).toHaveBeenCalled();
+  });
+
+  it("lets playback run to its end when looping is turned off partway through a pass", () => {
+    mockTransport.loop = true;
+    manager.setLooping(true);
+    manager.playPause();
+    transportBecomes("started", 0);
+    mockTransport.seconds = 2;
+    mockTransport.pause.mockClear();
+
+    mockTransport.loop = false;
+    manager.setLooping(false);
+
+    expect(mockTransport.pause).not.toHaveBeenCalled();
   });
 
   it("does not schedule a start cue at the end when not looping", () => {

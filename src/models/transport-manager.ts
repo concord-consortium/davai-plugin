@@ -365,6 +365,14 @@ export class TransportManager {
     // Update the end pause scheduling: either add it if we are not looping,
     // or remove it if we are looping.
     this.updateEndPause();
+
+    // A loop runs on past the end of the points while the next pass's "start" cue is
+    // spoken. If looping is turned off in that gap, the pause just scheduled is already
+    // behind us and would never fire, so end the playback here instead.
+    if (!loop && this.isPlaying && Tone.getTransport().seconds >= this.duration + kEndBuffer) {
+      cancelAllCues();
+      Tone.getTransport().pause(Tone.immediate());
+    }
   }
 
   playPause() {
