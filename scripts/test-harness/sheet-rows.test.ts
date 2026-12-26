@@ -59,7 +59,7 @@ describe("headers", () => {
 
   it("puts the run columns in the decided order", () => {
     expect(runsHeader).toEqual([
-      "Execution", "Run", "Model", "Cost ($)", "Input tokens", "Output tokens", "Mean time to first token (s)",
+      "Execution", "Run", "Model", "Effort", "Cost ($)", "Input tokens", "Output tokens", "Mean time to first token (s)",
       "Median time to first token (s)", "Steps without timing", "Steps not graded", "Steps completed (of 14)",
       "Quality (1-5)", "Stock replies", ...perStepNames(1, 14, ["completed", "quality"]), ...perStepNames(1, 15, ["first token (s)"])
     ]);
@@ -67,9 +67,9 @@ describe("headers", () => {
 
   it("labels two transcript rows per step", () => {
     const labels = transcriptFirstColumn();
-    expect(labels.slice(0, 6)).toEqual(
-      ["Execution", "Run", "Model", "Date", "1. Describe the dataset", "1. score"]);
-    expect(labels).toHaveLength(4 + steps.length * 2);
+    expect(labels.slice(0, 7)).toEqual(
+      ["Execution", "Run", "Model", "Effort", "Date", "1. Describe the dataset", "1. score"]);
+    expect(labels).toHaveLength(5 + steps.length * 2);
     expect(labels.slice(-2)).toEqual([replyLabel(15), "15. score"]);
   });
 });
@@ -90,8 +90,8 @@ describe("rows", () => {
       "20261226-135732-claude-haiku-5-5", "2026-12-26 13:07", "claude-haiku-5-5", "medium", "http://localhost:8080/",
       "staging", "20261225-cc0f22e", "deployed commit", "189517db", "claude-opus-5-6", 1, 2, 1
     ]);
-    expect(runRows(result)[0].slice(0, 3)).toEqual([meta.id, 1, meta.model]);
-    expect(transcriptColumns(result)[0].slice(0, 4)).toEqual([meta.id, 1, meta.model, "2026-12-26 13:07"]);
+    expect(runRows(result)[0].slice(0, 4)).toEqual([meta.id, 1, meta.model, "medium"]);
+    expect(transcriptColumns(result)[0].slice(0, 5)).toEqual([meta.id, 1, meta.model, "medium", "2026-12-26 13:07"]);
   });
 
   it("round times to 2 places, cost to 4 and means to 2", () => {
@@ -142,7 +142,7 @@ describe("rows", () => {
       ...scoredNumbers.flatMap(number => [300 + number, 400 + number, 500 + number])
     ]);
     expect(runRows(result)).toEqual([[
-      meta.id, 7, "claude-haiku-5-5", 0.1234, 50001, 6002, 41, 42, 43, 44, 45, 46, 47,
+      meta.id, 7, "claude-haiku-5-5", "medium", 0.1234, 50001, 6002, 41, 42, 43, 44, 45, 46, 47,
       ...scoredNumbers.flatMap(number => [number % 3 === 0 ? "yes" : "no", 100 + number]),
       ...n.map(number => 200 + number)
     ]]);

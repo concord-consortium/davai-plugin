@@ -19,7 +19,7 @@ export const summaryHeader: string[] = [
 ];
 
 export const runsHeader: string[] = [
-  "Execution", "Run", "Model", "Cost ($)", "Input tokens", "Output tokens", "Mean time to first token (s)",
+  "Execution", "Run", "Model", "Effort", "Cost ($)", "Input tokens", "Output tokens", "Mean time to first token (s)",
   "Median time to first token (s)", "Steps without timing", "Steps not graded",
   `Steps completed (of ${scoredSteps.length})`, "Quality (1-5)", "Stock replies",
   ...scoredSteps.flatMap(({ step }) => [`S${step} completed`, `S${step} quality`]),
@@ -69,7 +69,7 @@ const stepOf = (run: RunResult, number: number) => run.steps.find(step => step.s
 export function runRows(result: ExecutionResult): Cell[][] {
   const { meta } = result;
   return result.runs.map(run => [
-    meta.id, run.run, meta.model, cost(run.costUsd), run.inputTokens, run.outputTokens,
+    meta.id, run.run, meta.model, meta.effort, cost(run.costUsd), run.inputTokens, run.outputTokens,
     seconds(run.meanFirstTokenMs), seconds(run.medianFirstTokenMs), run.stepsWithoutTiming,
     run.stepsNotGraded ?? 0, run.stepsCompleted, rounded(run.quality), run.stockReplies,
     ...scoredSteps.flatMap(({ step }) => {
@@ -81,7 +81,7 @@ export function runRows(result: ExecutionResult): Cell[][] {
 }
 
 export function transcriptFirstColumn(): string[] {
-  return ["Execution", "Run", "Model", "Date",
+  return ["Execution", "Run", "Model", "Effort", "Date",
     ...steps.flatMap(({ step, text }) => [`${step}. ${text}`, `${step}. score`])];
 }
 
@@ -106,7 +106,7 @@ function scoreText(result: StepResult, scored: boolean): string {
 export function transcriptColumns(result: ExecutionResult): Cell[][] {
   const { meta } = result;
   return result.runs.map(run => [
-    meta.id, run.run, meta.model, date(meta.startedAt),
+    meta.id, run.run, meta.model, meta.effort, date(meta.startedAt),
     ...steps.flatMap(({ step, scored }) => {
       const found = stepOf(run, step);
       return found ? [cut(replyText(found, scored)), cut(scoreText(found, scored))] : ["", ""];
