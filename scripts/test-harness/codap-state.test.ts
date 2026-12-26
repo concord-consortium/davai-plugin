@@ -42,8 +42,9 @@ describe("readCodapState", () => {
   it("reads each graph's attributes and visible adornments, in CODAP's order", async () => {
     const state = await readCodapState(fakeSession(kResponses));
     expect(state.graphs).toEqual([
-      { id: 7, attributes: ["Speed", "Diet"], adornments: ["Median"] },
-      { id: 3, attributes: ["Mass", "LifeSpan", "Height", "Sleep", "Habitat"], adornments: [] }
+      { id: 7, attributes: ["Speed", "Diet"], axes: ["Speed"], adornments: ["Median"] },
+      { id: 3, attributes: ["Mass", "LifeSpan", "Height", "Sleep", "Habitat"],
+        axes: ["Mass", "LifeSpan", "Height", "Sleep"], adornments: [] }
     ]);
   });
 

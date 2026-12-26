@@ -1,4 +1,4 @@
-import { checkSettings, createSession, isPluginFrame, PluginLink } from "./browser-session";
+import { backendOfSocket, checkSettings, createSession, isPluginFrame, PluginLink } from "./browser-session";
 import { SessionLostError, TimeoutError, TranscriptEntry } from "./types";
 
 const entry = (debugEvent: string, content: string): TranscriptEntry =>
@@ -7,7 +7,7 @@ const never = () => new Promise<never>(() => undefined);
 
 type Handlers = Partial<Record<"send" | "whenIdle" | "messages" | "codapRequest", (arg?: unknown) => unknown>>;
 
-const setup = (handlers: Handlers = {}) => {
+const setup = (handlers: Handlers = {}, backends: string[] = ["staging"], expected = "staging") => {
   const transcript: TranscriptEntry[] = [entry("", "Hello")];
   const cancel = jest.fn(async () => undefined);
   const link: PluginLink = {
@@ -16,12 +16,56 @@ const setup = (handlers: Handlers = {}) => {
       return handler ? handler(arg) : method === "messages" ? [...transcript] : undefined;
     },
     menuValue: async () => null,
+    backends: () => backends,
     cancel,
     close: async () => undefined
   };
   const limits = { turnTimeoutMs: 20, idleTimeoutMs: 20, requestTimeoutMs: 20 };
-  return { session: createSession(link, limits), transcript, cancel };
+  return { session: createSession(link, limits, expected), transcript, cancel };
 };
+
+const kStagingSocket = "wss://bedrock-agentcore.us-east-1.amazonaws.com/runtimes/" +
+  "arn%3Aaws%3Abedrock-agentcore%3Aus-east-1%3A1%3Aruntime%2Fdavai_agentcore_staging-abc/ws?X-Amz-Date=1";
+const kProductionSocket = kStagingSocket.replace("davai_agentcore_staging", "davai_agentcore_production");
+
+describe("backendOfSocket", () => {
+  const plugin = "http://localhost:8080/";
+
+  it("names the backend a socket goes to", () => {
+    expect(backendOfSocket(kStagingSocket, plugin)).toBe("staging");
+    expect(backendOfSocket(kProductionSocket, plugin)).toBe("production DEFAULT");
+    expect(backendOfSocket(`${kProductionSocket}&qualifier=production`, plugin)).toBe("production");
+  });
+
+  it("calls any other backend unknown", () => {
+    expect(backendOfSocket("ws://localhost:8000/ws", plugin)).toBe("unknown");
+    expect(backendOfSocket("wss://example.com/davai_agentcore_staging", plugin)).toBe("unknown");
+  });
+
+  it("leaves out the dev server's own socket", () => {
+    expect(backendOfSocket("ws://localhost:8080/ws", plugin)).toBeNull();
+  });
+});
+
+describe("a session whose plugin reaches another backend than its address implies", () => {
+  it("stops after the first message, for good", async () => {
+    const { session } = setup({}, ["unknown"]);
+    const failure = await session.send("hi").catch(error => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(SessionLostError);
+    expect(failure.message).toBe("The plugin is not talking to the staging backend; results would carry the wrong image and instructions");
+  });
+
+  it("goes on when every socket went to the expected backend", async () => {
+    await expect(setup({}, ["staging", "staging"]).session.send("hi")).resolves.toBeUndefined();
+  });
+
+  it("stops when a turn finished and no socket to a backend was seen", async () => {
+    const failure = await setup({}, []).session.send("hi").catch(error => error);
+    expect(failure).not.toBeInstanceOf(SessionLostError);
+    expect(failure.message).toBe("Could not tell which backend the plugin is talking to");
+  });
+});
 
 describe("isPluginFrame", () => {
   it("tells the plugin from CODAP served at the same origin", () => {
@@ -39,6 +83,7 @@ describe("checkSettings", () => {
     const link: PluginLink = {
       call: never,
       menuValue: async id => id === "llm-select" ? menus.llm : menus.effort ?? null,
+      backends: () => [],
       cancel: async () => undefined,
       close: async () => undefined
     };
@@ -53,6 +98,11 @@ describe("checkSettings", () => {
   it("does without a thinking level when none was asked for", async () => {
     expect(await check({ llm: kHaiku, effort: null })).toBeNull();
     expect(await check({ llm: kHaiku, effort: "" })).toBeNull();
+  });
+
+  it("stops for a model that runs in the browser, which the harness cannot read or judge", async () => {
+    const local = JSON.stringify({ id: "claude-haiku-5-5", provider: "Local" });
+    await expect(check({ llm: local })).rejects.toThrow(/^The harness cannot test a model that runs in the browser$/);
   });
 
   it.each([null, "", "not json", "null"])("stops when the model menu reads %j", async llm => {

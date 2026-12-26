@@ -83,6 +83,6 @@ export function instructionsForStep(set: InstructionSet, describes: null | "data
   if (describes === null) return join(set.behavior, set.sharedRules);
   const type = kGraphTypes.find(known => known === graphType);
   const template = describes === "dataset" ? set.templates.dataset : type ? set.templates[type] : "";
-  // Before the description rules had sections of their own, they were part of the behaviour sections.
-  return join(set.sharedRules, template) || set.behavior;
+  // DAVAI has the behaviour sections on every turn, and the rules for a screen reader are only there.
+  return join(set.behavior, set.sharedRules, template);
 }

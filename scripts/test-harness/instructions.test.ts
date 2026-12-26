@@ -10,11 +10,11 @@ const set: InstructionSet = {
   templates: { dataset: "TD", dotPlot: "T1", splitDotPlot: "T2", categorical: "T3", scatterPlot: "T4" }
 };
 
-it("gives a describe step the shared rules and the matching template only", () => {
-  expect(instructionsForStep(set, "graph", "scatterPlot")).toBe("S\n\nT4");
-  expect(instructionsForStep(set, "dataset", null)).toBe("S\n\nTD");
-  expect(instructionsForStep(set, "graph", "other")).toBe("S");
-  expect(instructionsForStep(set, "graph", null)).toBe("S");
+it("gives a describe step the behaviour sections, the shared rules and the matching template only", () => {
+  expect(instructionsForStep(set, "graph", "scatterPlot")).toBe("B\n\nS\n\nT4");
+  expect(instructionsForStep(set, "dataset", null)).toBe("B\n\nS\n\nTD");
+  expect(instructionsForStep(set, "graph", "other")).toBe("B\n\nS");
+  expect(instructionsForStep(set, "graph", null)).toBe("B\n\nS");
 });
 
 it("gives a describe step the behaviour sections when the commit predates the description rules", () => {

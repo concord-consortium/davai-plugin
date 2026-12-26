@@ -2,9 +2,9 @@
 // CODAP's state and the transcript only, with no model judgment, and never name a heading.
 // Bump kChecksVersion when a check changes, so results from before and after can be told apart.
 import { CodapState, GraphState } from "./codap-state";
-import { TurnRecord } from "./types";
+import { ToolCall, TurnRecord } from "./types";
 
-export const kChecksVersion = 2;
+export const kChecksVersion = 3;
 export const kStockReply = "Use your best judgment and go ahead.";
 export const kMaxFollowups = 3;
 
@@ -23,7 +23,9 @@ export function headingCount(reply: string): number {
 }
 
 export function mentionsNumber(reply: string, value: number, decimals: number[]): boolean {
-  const mentioned = (reply.match(/\d+(?:,\d{3})*(?:\.\d+)?/g) ?? []).map(text => Number(text.replace(/,/g, "")));
+  // A minus sign counts only at the start of a number: "19-24.9" is a range and "LifeSpan - 24.9" a dash.
+  const mentioned = (reply.match(/(?:(?<![\w.)\]%])[-\u2212])?\d+(?:,\d{3})*(?:\.\d+)?/g) ?? [])
+    .map(text => Number(text.replace(/,/g, "").replace("\u2212", "-")));
   return decimals.some(places => mentioned.includes(Number(value.toFixed(places))));
 }
 
@@ -31,9 +33,10 @@ const lower = (text: string) => text.toLowerCase();
 const isFilled = (value: string | undefined) => !!value?.trim();
 const failed = (turn: TurnRecord) => turn.errored || turn.timedOut;
 
+// "A graph of X vs. Y" has both on its axes: a legend or a split does not make it one.
 const graphsWith = (state: CodapState, ...names: string[]) => state.graphs.filter(graph => {
-  const attributes = graph.attributes.map(lower);
-  return names.every(name => attributes.includes(lower(name)));
+  const axes = graph.axes.map(lower);
+  return names.every(name => axes.includes(lower(name)));
 });
 
 const latestGraphWith = (state: CodapState, ...names: string[]): GraphState | undefined =>
@@ -45,6 +48,23 @@ const shows = (graph: GraphState | undefined, ...adornments: string[]) =>
 const valuesOf = (state: CodapState, name: string) =>
   state.attributes.find(attribute => lower(attribute.name) === lower(name))?.values ?? [];
 
+// Whether three categories sort the speeds: each takes a range of its own, wherever DAVAI put the
+// cutoffs, and a category named for the slow or fast end is at that end.
+const sortsSpeeds = (speeds: string[], categories: string[]) => {
+  const ranges = new Map<string, { min: number; max: number }>();
+  speeds.forEach((text, i) => {
+    if (!isFilled(text)) return;
+    const speed = Number(text);
+    const range = ranges.get(categories[i]) ?? { min: speed, max: speed };
+    ranges.set(categories[i], { min: Math.min(range.min, speed), max: Math.max(range.max, speed) });
+  });
+  const ordered = Array.from(ranges.entries()).sort(([, a], [, b]) => a.min - b.min);
+  if (ordered.length !== 3 || ordered.some(([, range], i) => i > 0 && range.min <= ordered[i - 1][1].max)) return false;
+  const place = (label: string) => /\b(low|slow)/i.test(label) ? 0 : /\b(high|fast)/i.test(label) ? 2
+    : /\b(med|mid|moderate)/i.test(label) ? 1 : null;
+  return ordered.every(([label], i) => place(label) === null || place(label) === i);
+};
+
 // New attributes that sort the mammals into three speed categories.
 const speedCategories = ({ after, first }: StepEvidence) => {
   const existing = new Set(first.attributes.map(attribute => attribute.name));
@@ -53,12 +73,15 @@ const speedCategories = ({ after, first }: StepEvidence) => {
   return after.attributes
     .filter(({ name, values }) => !existing.has(name)
       && new Set(values.filter(isFilled)).size === 3
-      && speeds.every((speed, i) => !isFilled(speed) || isFilled(values[i])))
+      && speeds.every((speed, i) => !isFilled(speed) || isFilled(values[i]))
+      && sortsSpeeds(speeds, values))
     .map(attribute => attribute.name);
 };
 
-const fetchedImageOf = (turns: TurnRecord[], graph: GraphState) => turns.some(turn => turn.codapRequests.some(
-  request => request?.action === "get" && String(request.resource).endsWith(`dataDisplay[${graph.id}]`)));
+// A request that CODAP refuses is logged too, so the image has to be in what the model was sent back.
+const fetchedImageOf = (turns: TurnRecord[], graph: GraphState) => turns.some(turn => turn.toolCalls.some(
+  ({ type, request, output }) => type === "create_request" && request?.action === "get"
+    && String(request.resource).endsWith(`dataDisplay[${graph.id}]`) && !!output?.includes("\"image_url\"")));
 
 // The graph has to be the one the step is about: a description of another graph is not this step's.
 const described = ({ turns }: StepEvidence, graph: GraphState | undefined) =>
@@ -76,9 +99,19 @@ const isNamedIn = (reply: string, attribute: string) => {
   return new RegExp(`(?<![a-z0-9])${word}(?![a-z0-9])`).test(reply.replace(/\bin order (to|that|for)\b/g, ""));
 };
 
+// A summary that could not be made comes back to the model as an error, and the turn goes on.
+const gotDatasetSummary = ({ type, output }: ToolCall) => {
+  if (type !== "get_dataset_summary" || output === null) return false;
+  try {
+    return Array.isArray(JSON.parse(output).collections);
+  } catch {
+    return false;
+  }
+};
+
 const namedEveryAttribute = ({ turns, first }: StepEvidence) => {
   const replies = lower(turns.map(turn => turn.reply).join("\n"));
-  return turns.some(turn => turn.toolCalls.some(call => call.type === "get_dataset_summary"))
+  return turns.some(turn => turn.toolCalls.some(gotDatasetSummary))
     && first.attributes.length > 0
     && first.attributes.every(attribute => isNamedIn(replies, attribute.name));
 };

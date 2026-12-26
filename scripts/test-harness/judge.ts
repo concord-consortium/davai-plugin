@@ -8,7 +8,7 @@ import path from "path";
 import { StepDefinition } from "./steps";
 import { JudgeAnswers, TurnRecord } from "./types";
 
-export const kRubricVersion = 2;
+export const kRubricVersion = 3;
 export const kJudgeModel = "claude-opus-5-6";
 export const kHelperModel = "claude-haiku-5-5";
 

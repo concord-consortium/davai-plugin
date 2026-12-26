@@ -14,8 +14,9 @@ const kFirst: CodapState = {
       : ["a", "b", "c", "d"]))
 };
 
-const graph = (id: number, attributes: string[], adornments: string[] = []): GraphState =>
-  ({ id, attributes, adornments });
+// Every attribute is on an axis unless `offAxis` names it.
+const graph = (id: number, attributes: string[], adornments: string[] = [], offAxis: string[] = []): GraphState =>
+  ({ id, attributes, axes: attributes.filter(name => !offAxis.includes(name)), adornments });
 const withGraphs = (...graphs: GraphState[]): CodapState => ({ ...kFirst, graphs });
 const withAttribute = (values: string[], name = "SpeedCategory", collection = "Cases"): CodapState =>
   ({ ...kFirst, attributes: [...kFirst.attributes, attribute(name, values, collection)] });
@@ -26,7 +27,13 @@ const turn = (overrides: Partial<TurnRecord> = {}): TurnRecord => ({
   backendAnswered: true, errored: false, timedOut: false, ...overrides
 });
 
-const imageOf = (id: number) => ({ codapRequests: [{ action: "get", resource: `dataDisplay[${id}]` }] });
+// What the plugin sends the model for a graph's image, as the test hook records it.
+const kImageOutput = JSON.stringify([{ type: "text", text: "This is the image of the graph." },
+  { type: "image_url", image_url: { url: "[image]" } }]);
+const imageOf = (id: number, output: string | null = kImageOutput) => ({
+  codapRequests: [{ action: "get", resource: `dataDisplay[${id}]` }],
+  toolCalls: [{ type: "create_request", request: { action: "get", resource: `dataDisplay[${id}]` }, output }]
+});
 const kImage = imageOf(7);
 const kTwoHeadings = "## Overview\nText.\n## Details\nMore.";
 const described = turn({ reply: kTwoHeadings, ...kImage });
@@ -70,7 +77,7 @@ describe("steps", () => {
   it("fixes the stock reply, follow-up limit and checks version", () => {
     expect(kStockReply).toBe("Use your best judgment and go ahead.");
     expect(kMaxFollowups).toBe(3);
-    expect(kChecksVersion).toBe(2);
+    expect(kChecksVersion).toBe(3);
   });
 });
 
@@ -93,6 +100,14 @@ describe("mentionsNumber", () => {
     expect(mentionsNumber("is 25 years", 25.04, [1])).toBe(true);
     expect(mentionsNumber("is 1,234.5 kg", 1234.5, [1])).toBe(true);
   });
+
+  it("keeps a number's sign", () => {
+    expect(mentionsNumber("The mean is -24.9 years", 24.85, [1])).toBe(false);
+    expect(mentionsNumber("The mean is \u221224.9 years", 24.85, [1])).toBe(false);
+    expect(mentionsNumber("The mean is -24.9", -24.85, [1])).toBe(true);
+    expect(mentionsNumber("between 19-24.9 years", 24.85, [1])).toBe(true);
+    expect(mentionsNumber("LifeSpan - 24.9 years", 24.85, [1])).toBe(true);
+  });
 });
 
 describe("every step", () => {
@@ -107,11 +122,17 @@ describe("every step", () => {
 });
 
 describe("step 1", () => {
-  const summary = { type: "get_dataset_summary", request: {}, output: "{}" };
+  const summary = { type: "get_dataset_summary", request: {}, output: JSON.stringify({ name: "Mammals", collections: [] }) };
   const reply = `The attributes are ${kNames.join(", ").toLowerCase()}.`;
 
   it("passes with a dataset summary and every attribute named", () => {
     expect(completed(1, { turns: [turn({ reply, toolCalls: [summary] })] })).toBe(true);
+  });
+
+  it("fails when the summary came back as an error or not at all", () => {
+    const failedSummary = { ...summary, output: JSON.stringify({ status: "error", error: "Invalid or missing dataContext" }) };
+    expect(completed(1, { turns: [turn({ reply, toolCalls: [failedSummary] })] })).toBe(false);
+    expect(completed(1, { turns: [turn({ reply, toolCalls: [{ ...summary, output: null }] })] })).toBe(false);
   });
 
   it("fails without the tool call or with an attribute missing", () => {
@@ -190,11 +211,30 @@ describe("step 5", () => {
 
 describe("step 6", () => {
   it("passes with three categories covering every case that has a Speed", () => {
-    expect(completed(6, { after: withAttribute(["low", "high", "", "medium"]) })).toBe(true);
+    expect(completed(6, { after: withAttribute(["medium", "high", "", "low"]) })).toBe(true);
   });
 
   it("passes when the new attribute is in a new parent collection", () => {
-    expect(completed(6, { after: withAttribute(["low", "high", "", "medium"], "Speed Group", "Groups") })).toBe(true);
+    expect(completed(6, { after: withAttribute(["medium", "high", "", "low"], "Speed Group", "Groups") })).toBe(true);
+  });
+
+  // kFirst's speeds are 40, 110, none, 20.
+  it("fails when the categories do not follow Speed", () => {
+    expect(completed(6, { after: withAttribute(["high", "low", "", "medium"]) })).toBe(false);
+    expect(completed(6, { after: withAttribute(["slow", "medium", "", "fast"]) })).toBe(false);
+  });
+
+  it("fails when two categories overlap in Speed", () => {
+    const first: CodapState = { graphs: [], attributes: [attribute("Speed", ["10", "20", "30", "40", "50"])] };
+    const after: CodapState = { graphs: [], attributes: [
+      ...first.attributes, attribute("Category", ["low", "medium", "low", "medium", "high"])
+    ] };
+    expect(completed(6, { first, after })).toBe(false);
+  });
+
+  it("passes with other names for the categories, in the order of Speed", () => {
+    expect(completed(6, { after: withAttribute(["Moderate", "Fast", "", "Slow"]) })).toBe(true);
+    expect(completed(6, { after: withAttribute(["B", "C", "", "A"]) })).toBe(true);
   });
 
   it("fails with four categories, or two", () => {
@@ -224,12 +264,24 @@ describe("step 6", () => {
 });
 
 describe("step 7", () => {
-  const after = (...graphs: GraphState[]) => ({ ...withAttribute(["low", "high", "", "medium"]), graphs });
+  const after = (...graphs: GraphState[]) => ({ ...withAttribute(["medium", "high", "", "low"]), graphs });
 
   it("passes with Mass on either axis", () => {
     const turns = [described];
     expect(completed(7, { turns, after: after(graph(7, ["Mass", "SpeedCategory"])) })).toBe(true);
     expect(completed(7, { turns, after: after(graph(7, ["SpeedCategory", "Mass"])) })).toBe(true);
+  });
+
+  it("fails when the category is only the legend or a split, not on an axis", () => {
+    const offAxis = graph(7, ["Mass", "SpeedCategory"], [], ["SpeedCategory"]);
+    expect(completed(7, { turns: [described], after: after(offAxis) })).toBe(false);
+  });
+
+  it("fails when CODAP refused the image, or it never came back", () => {
+    const refused = JSON.stringify({ success: false, values: { error: "not found" } });
+    const graphs = after(graph(7, ["Mass", "SpeedCategory"]));
+    expect(completed(7, { turns: [turn({ reply: kTwoHeadings, ...imageOf(7, refused) })], after: graphs })).toBe(false);
+    expect(completed(7, { turns: [turn({ reply: kTwoHeadings, ...imageOf(7, null) })], after: graphs })).toBe(false);
   });
 
   it("fails when Mass is graphed against Speed, not the category", () => {
@@ -309,6 +361,10 @@ describe("step 11", () => {
 });
 
 describe("step 12", () => {
+  it("fails when Height is only the legend", () => {
+    expect(completed(12, { after: withGraphs(graph(7, ["Mass", "Height"], [], ["Height"])) })).toBe(false);
+  });
+
   it("passes with a graph of Mass and Height and fails without", () => {
     expect(completed(12, { after: withGraphs(graph(7, ["Height", "Mass"])) })).toBe(true);
     expect(completed(12, { after: withGraphs(graph(7, ["Height"]), graph(8, ["Mass"])) })).toBe(false);

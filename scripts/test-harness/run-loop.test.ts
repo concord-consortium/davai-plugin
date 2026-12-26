@@ -196,7 +196,11 @@ describe("run loop", () => {
       [session.graphOf, session.graphAgainst] = ["Mass", "Pace"];
       return {
         reply: "## Overview\nText.\n## Details\nMore.",
-        events: [["Request sent to CODAP", JSON.stringify({ action: "get", resource: "dataDisplay[1]" })]]
+        events: [
+          ["Response from server", JSON.stringify({ status: "requires_action", type: "create_request",
+            request: { action: "get", resource: "dataDisplay[1]" } })],
+          ["Tool output generated", JSON.stringify([{ type: "image_url", image_url: { url: "[image]" } }])]
+        ]
       };
     });
     session.cases = ["10", "50", "110"].map(Speed => ({ Mass: "1", Speed }));

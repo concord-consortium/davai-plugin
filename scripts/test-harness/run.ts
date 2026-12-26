@@ -102,7 +102,7 @@ async function main(argv: string[]): Promise<number> {
       openSession: async () => {
         const session = await openBrowserSession({
           pluginUrl: args.plugin, model: args.model, effort: args.effort, headed: args.headed,
-          turnTimeoutMs: kTurnTimeoutMs
+          turnTimeoutMs: kTurnTimeoutMs, backend
         });
         effort = session.effort ?? effort;
         return session;

@@ -103,7 +103,7 @@ describe("judge", () => {
     it("is what the judge is told to go by", async () => {
       const { system } = await didSection([turn("x", "y")]);
       expect(system).toMatch(/rightThing from what_davai_did.*not from DAVAI's own account/);
-      expect(kRubricVersion).toBe(2);
+      expect(kRubricVersion).toBe(3);
     });
   });
 
