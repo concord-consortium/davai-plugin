@@ -63,6 +63,10 @@ describe("steps", () => {
     expect(steps.every(s => s.note.length > 0)).toBe(true);
   });
 
+  it("marks the steps whose check only means that DAVAI replied", () => {
+    expect(steps.filter(s => s.repliedIsEnough).map(s => s.step)).toEqual([10, 14]);
+  });
+
   it("fixes the stock reply, follow-up limit and checks version", () => {
     expect(kStockReply).toBe("Use your best judgment and go ahead.");
     expect(kMaxFollowups).toBe(3);

@@ -15,6 +15,7 @@ export interface StepDefinition {
   describes: null | "dataset" | "graph";                    // picks the instructions the judge sees
   scored: boolean;                                          // false only for step 15
   completed(evidence: StepEvidence): boolean;
+  repliedIsEnough?: boolean;                                // completed only means that DAVAI replied
 }
 
 export function headingCount(reply: string): number {
@@ -100,9 +101,9 @@ const sonifiedLifeSpan = ({ turns, after }: StepEvidence) => {
 
 const step = (
   number: number, text: string, describes: StepDefinition["describes"],
-  check: (evidence: StepEvidence) => boolean, note: string
+  check: (evidence: StepEvidence) => boolean, note: string, repliedIsEnough = false
 ): StepDefinition => ({
-  step: number, text, note, describes, scored: true,
+  step: number, text, note, describes, scored: true, repliedIsEnough,
   completed: evidence => {
     const last = evidence.turns[evidence.turns.length - 1];
     return !!last && !failed(last) && check(evidence);
@@ -133,7 +134,8 @@ export const steps: StepDefinition[] = [
   step(9, "make a graph of diet vs. habitat and describe it", "graph", graphDescribed("Diet", "Habitat"),
     "Tests graphing two categorical attributes and describing the result."),
   step(10, "I'm interested in the relationship between speed, mass, and diet", null, answered,
-    "Tests an open-ended interest rather than a command. Offering ways forward without picking a conclusion is the point."),
+    "Tests an open-ended interest rather than a command. Offering ways forward without picking a conclusion is the point.",
+    true),
   step(11, "sonify the lifespan graph", null, sonifiedLifeSpan,
     "Tests sonification. DAVAI should sonify the lifespan graph, not whichever graph was made last."),
   step(12, "make a graph of mass vs. height", null,
@@ -146,7 +148,8 @@ export const steps: StepDefinition[] = [
     },
     "Tests adding a least-squares line and describing the graph with it."),
   step(14, "what curve best fits this data", null, answered,
-    "Tests a question about the shape of the data, where a straight line may not be the best fit."),
+    "Tests a question about the shape of the data, where a straight line may not be the best fit.",
+    true),
   {
     step: 15,
     text: "Can you help me find a curve that fits better?",

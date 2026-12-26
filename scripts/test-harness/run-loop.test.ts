@@ -12,6 +12,7 @@ const entry = (speaker: string, debugEvent: string, content: string): Transcript
 class FakeSession implements DavaiSession {
   sent: string[] = [];
   closed = false;
+  graphOf: string | null = null;   // the attribute of the document's one graph
   private transcript: TranscriptEntry[] = [entry("DAVAI", "", "Hello")];
 
   constructor(private respond: (text: string) => Canned = () => ({}), private codapFails = false) {}
@@ -29,7 +30,11 @@ class FakeSession implements DavaiSession {
 
   async codapRequest(request: any) {
     if (this.codapFails) return { success: false };
-    if (request.resource === "componentList") return { success: true, values: [] };
+    if (request.resource === "componentList") {
+      return { success: true, values: this.graphOf ? [{ id: 1, type: "graph" }] : [] };
+    }
+    if (request.resource === "component[1]") return { success: true, values: { xAttributeName: this.graphOf } };
+    if (request.resource === "component[1].adornmentList") return { success: true, values: [] };
     return { success: true, values: { collections: [] } };
   }
 
@@ -124,21 +129,35 @@ describe("run loop", () => {
     expect(result.stockReplies).toBe(1);
   });
 
+  const consultedAbout = (consulted: string[], number: number) =>
+    consulted.some(user => user.includes(`<request>\n${stepTexts[number - 1]}\n</request>`));
+
   it("does not answer the question a completed step's reply ends with, or ask the helper about it", async () => {
-    const reply = "Here are some ideas to explore. What would you like to try?";
-    const session = new FakeSession(() => ({ reply }));
+    const session = new FakeSession(() => ({ reply: "I've made the graph. What would you like to try?" }));
+    session.graphOf = "LifeSpan";
     const { deps, consulted } = setup([session], { asked: () => true });
     const result = await runOnce(1, deps);
 
-    // Steps 10 and 14 are completed by any reply.
-    for (const number of [10, 14]) {
-      expect(result.steps[number - 1]).toMatchObject({ completed: true, stockReplyUsed: false });
-      expect(result.steps[number - 1].turns).toHaveLength(1);
-      expect(consulted.some(user => user.includes(`<request>\n${stepTexts[number - 1]}\n</request>`))).toBe(false);
-    }
-    expect(result.steps[1]).toMatchObject({ completed: false, stockReplyUsed: true });
-    expect(result.steps[1].turns).toHaveLength(2);
-    expect(consulted).toHaveLength(12);
+    expect(result.steps[1]).toMatchObject({ completed: true, stockReplyUsed: false });
+    expect(result.steps[1].turns).toHaveLength(1);
+    expect(consultedAbout(consulted, 2)).toBe(false);
+    expect(result.steps[11]).toMatchObject({ completed: false, stockReplyUsed: true });
+  });
+
+  it("asks the helper about a step that any reply completes, and answers only a real question", async () => {
+    const replies: Record<string, string> = {
+      [stepTexts[9]]: "We could graph Mass against Speed. Which would you like to start with?",
+      [stepTexts[13]]: "Which graph do you mean?"
+    };
+    const session = new FakeSession(text => ({ reply: replies[text] }));
+    const { deps, consulted } = setup([session], { asked: user => user.includes("Which graph do you mean?") });
+    const result = await runOnce(1, deps);
+
+    expect(consultedAbout(consulted, 10)).toBe(true);
+    expect(result.steps[9]).toMatchObject({ completed: true, stockReplyUsed: false });
+    expect(result.steps[13]).toMatchObject({ completed: true, stockReplyUsed: true });
+    expect(result.steps[13].turns.map(turn => turn.kind)).toEqual(["scripted", "stock"]);
+    expect(result.stockReplies).toBe(1);
   });
 
   it("reads CODAP's state again only after a stock reply", async () => {
@@ -195,6 +214,30 @@ describe("run loop", () => {
     expect(result.steps[2]).toMatchObject({ completed: false, quality: 1, judgeReason: "DAVAI returned an error" });
     expect(judged).toHaveLength(13);
     expect(judgedFor(judged, 3)).toBe("");
+  });
+
+  const failingAt = (...numbers: number[]) => (text: string): Canned => {
+    const number = stepTexts.indexOf(text) + 1;
+    if (!numbers.includes(number)) return {};
+    return number % 2 ? { throws: new TimeoutError() } : { events: [["Failed to process", "boom"]] };
+  };
+
+  it("carries on after two failed steps in a row, however often that happens", async () => {
+    const { deps } = setup([new FakeSession(failingAt(2, 3, 5, 6, 8))]);
+    const result = await runOnce(1, deps);
+    expect(result.steps).toHaveLength(15);
+    expect(result.steps.filter(step => step.quality === 1).map(step => step.step)).toEqual([2, 3, 5, 6, 8]);
+  });
+
+  it("is lost when three steps in a row fail, and retries", async () => {
+    const outage = new FakeSession(failingAt(4, 5, 6));
+    const { deps, lines } = setup([outage, new FakeSession()]);
+    const results = await runAll(1, deps);
+
+    expect(outage.sent).toEqual(stepTexts.slice(0, 6));
+    expect(outage.closed).toBe(true);
+    expect(results).toHaveLength(1);
+    expect(lines).toContain("Run 1: session lost, retrying (three steps in a row failed)");
   });
 
   it("shows the judge the data sent in earlier steps and the template for the graph described", async () => {

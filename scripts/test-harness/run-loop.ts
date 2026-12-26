@@ -41,6 +41,9 @@ async function codapState(session: DavaiSession): Promise<CodapState> {
 
 const failed = (turn: TurnRecord) => turn.errored || turn.timedOut;
 
+// This many failed steps in a row is taken for an outage rather than DAVAI's own failures.
+const kMaxFailedInARow = 3;
+
 async function converse(
   session: DavaiSession, step: StepDefinition, client: ModelClient, before: CodapState, first: CodapState
 ) {
@@ -51,7 +54,9 @@ async function converse(
   if (step.scored) {
     after = await codapState(session);
     // A completed step needs no answer: a question its reply ends with only offers what to do next.
-    if (!failed(turns[0]) && !step.completed({ turns, before, after, first })
+    // Where any reply completes the step, that says nothing about the question, so the helper decides.
+    const mayNeedAnswer = step.repliedIsEnough || !step.completed({ turns, before, after, first });
+    if (!failed(turns[0]) && mayNeedAnswer
         && await askedInsteadOfActing(client, step.text, turns[0].reply)) {
       turns.push(await sendTurn(session, "stock", kStockReply));
       stockReplyUsed = true;
@@ -104,6 +109,7 @@ export async function runOnce(run: number, deps: RunDeps): Promise<RunResult> {
     const results: StepResult[] = [];
     const earlier: string[] = [];
     let first: CodapState | undefined;
+    let failedInARow = 0;
 
     for (const step of steps) {
       const before = await codapState(session);
@@ -116,6 +122,9 @@ export async function runOnce(run: number, deps: RunDeps): Promise<RunResult> {
       results.push({ step: step.step, text: step.text, turns, stockReplyUsed, completed, ...graded });
       const done = completed === null ? "n/a" : completed ? "yes" : "no";
       deps.log(`Run ${run} step ${step.step}: completed ${done}, quality ${graded.quality ?? "n/a"}`);
+
+      if (step.scored) failedInARow = failed(turns[turns.length - 1]) ? failedInARow + 1 : 0;
+      if (failedInARow === kMaxFailedInARow) throw new SessionLostError("three steps in a row failed");
     }
 
     return summarizeRun(run, results, await session.messages());
