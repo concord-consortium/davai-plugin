@@ -36,6 +36,13 @@ describe("test hook", () => {
     ]);
   });
 
+  it("keeps the Markdown of a reply, so its headings can be seen", () => {
+    const hook = createTestHook({ submit: jest.fn(), isResponding: () => false, sendCodapRequest: jest.fn(), getMessages: () => [
+      { id: "1", speaker: "DAVAI", timestamp: "t1", plainTextContent: "Overview", messageContent: { content: "#### Overview" } },
+    ] as any });
+    expect(hook.messages()[0].content).toBe("#### Overview");
+  });
+
   it("installs on the window and uninstalls", () => {
     const target = {} as any;
     const uninstall = installTestHook({ submit: jest.fn(), isResponding: () => false, getMessages: () => [], sendCodapRequest: jest.fn() }, target);

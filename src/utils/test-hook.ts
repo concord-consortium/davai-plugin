@@ -44,7 +44,8 @@ export function createTestHook(deps: ITestHookDeps): IDavaiTestHook {
     whenIdle,
     messages: () => getMessages().map((message) => {
       const isDebug = message.speaker === DEBUG_SPEAKER;
-      const content = (isDebug ? message.messageContent.content : message.plainTextContent) ?? "";
+      // The raw content, unlike the CSV capture: whether a reply has headings is part of what is tested.
+      const content = message.messageContent.content ?? "";
       return {
         timestamp: message.timestamp,
         speaker: message.speaker,
