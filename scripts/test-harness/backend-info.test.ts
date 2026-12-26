@@ -1,0 +1,15 @@
+import { backendForPlugin, parseStatusOutput } from "./backend-info";
+
+it("works out the backend from the plugin URL", () => {
+  expect(backendForPlugin("http://localhost:8080/")).toBe("staging");
+  expect(backendForPlugin("https://codap.concord.org/davai-plugin/branch/description-templates/index.html")).toBe("staging");
+  expect(backendForPlugin("https://codap.concord.org/davai-plugin/branch/main/index.html")).toBe("production DEFAULT");
+  expect(backendForPlugin("https://codap.concord.org/davai-plugin/version/v0.8.1/index.html")).toBe("production");
+});
+
+it("reads the image tag and commit for an endpoint", () => {
+  const text = "davai-agentcore-staging\n  endpoints:\n    DEFAULT     v25   READY    davai-agentcore-backend:20261225-cc0f22e (version created 2026-12-25T19:33:13)\n";
+  expect(parseStatusOutput(text, "DEFAULT")).toEqual({ imageTag: "20261225-cc0f22e", commit: "cc0f22e" });
+  expect(parseStatusOutput(text, "production")).toBeNull();
+  expect(parseStatusOutput("AccessDenied", "DEFAULT")).toBeNull();
+});
