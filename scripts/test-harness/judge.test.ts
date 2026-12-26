@@ -58,6 +58,13 @@ describe("judge", () => {
     expect(sections(client.calls[1].user).before).toBe("none");
   });
 
+  it("tells the judge what the cut marker means", async () => {
+    const client = fake({ ok: true, value: { ...answers({}), reason: "ok" } });
+    await judgeStep(client, steps[4], [turn("x", "y")], "S");
+    expect(client.calls[0].system).toContain(
+      "Data ending in …[cut] was longer than shown; do not count a number as unsupported if it could come from the missing part.");
+  });
+
   it("retries once, then records the step as unjudged rather than as a 1", async () => {
     const client = fake({ ok: false, reason: "refusal" }, { ok: false, reason: "refusal" });
     const verdict = await judgeStep(client, steps[4], [turn("x", "y")], "S");
@@ -94,11 +101,12 @@ describe("evidenceFromTurns", () => {
     expect(evidenceFromTurns([first, second])).toEqual(["summary", "g1", "g2", '{"n":1}', '"raw"']);
   });
 
-  it("cuts a long CODAP response at 4000 characters", () => {
-    const long = { ...turn("a", "b"), codapResponses: ["x".repeat(5000), "y".repeat(3998)] };
+  it("cuts a CODAP response longer than 20000 characters", () => {
+    // Serialized with its two quotes: 20001 and 20000 characters.
+    const long = { ...turn("a", "b"), codapResponses: ["x".repeat(19999), "y".repeat(19998)] };
     const [cut, whole] = evidenceFromTurns([long]);
-    expect(cut).toBe(`"${"x".repeat(3999)} …[cut]`);
-    expect(whole).toHaveLength(4000);
+    expect(cut).toBe(`"${"x".repeat(19999)} …[cut]`);
+    expect(whole).toBe(`"${"y".repeat(19998)}"`);
   });
 });
 
