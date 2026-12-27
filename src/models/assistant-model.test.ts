@@ -2135,6 +2135,18 @@ describe("hosted focused tools", () => {
       expect(sendRequest).not.toHaveBeenCalled();
     });
 
+    it.each(["create_graph", "get_graph"])("still answers a %s call that has no request", async (type) => {
+      const store = await createHostedStore();
+      const runTurn = mockTurns(toolCall(type, undefined), { response: "Done." });
+
+      await store.handleMessageSubmit("hello");
+
+      expect(runTurn.mock.calls.map(([body]) => body.kind)).toEqual(["message", "tool"]);
+      expect(JSON.parse(runTurn.mock.calls[1][0].message.content)).toMatchObject({ status: "error" });
+      expect(sendRequest).not.toHaveBeenCalled();
+      expect(announcements(store)).toEqual([]);
+    });
+
     it("keeps announcements out of the model history", async () => {
       const store = await submit(codapRequest(), { response: "Done." });
 

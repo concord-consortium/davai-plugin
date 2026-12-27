@@ -20,7 +20,7 @@ import { ICODAPGraph } from "../types";
 import { GraphSonificationScheduler } from "../models/graph-sonification-scheduler";
 import { SpeakingIndicator } from "./speaking-indicator";
 import { StreamingAnnouncer } from "./streaming-announcer";
-import { forSpeechMultiline } from "../utils/speech-text";
+import { createRepeatMarker, forSpeechMultiline } from "../utils/speech-text";
 import { localLlmService } from "../utils/local-llm/local-llm-service";
 import { findEntryByLlmId } from "../utils/llm-effort";
 import { createLoadAnnouncer } from "./local-model-load-announcer";
@@ -218,20 +218,23 @@ export const App = observer(() => {
   }, []);
 
   const announcedIdRef = useRef<string>();
+  const markRepeatRef = useRef(createRepeatMarker());
 
   useEffect(() => {
     const { messages } = transcriptStore;
     // A status message can get debug rows after it in the same update, so look past them.
     const lastShown = [...messages].reverse().find((m) => m.speaker !== DEBUG_SPEAKER);
     if (!lastShown || lastShown.speaker !== DAVAI_SPEAKER || lastShown.isStreaming) return;
-    // Behind debug rows, only a status message is read, and only once: a later debug row
-    // must not replace whatever has been put in the live region since.
-    if (lastShown !== messages[messages.length - 1] &&
-      (lastShown.messageContent.kind !== "announcement" || lastShown.id === announcedIdRef.current)) return;
-    announcedIdRef.current = lastShown.id;
+    const isStatus = lastShown.messageContent.kind === "announcement";
+    // A status message is read once: a later debug row must not replace whatever has been put
+    // in the live region since. Anything else is read only while it is the last row.
+    if (isStatus ? lastShown.id === announcedIdRef.current : lastShown !== messages[messages.length - 1]) return;
     // Strip markdown and voice list/table structure (bullets -> "bullet", tables
     // linearized) for the spoken/announced text — same handling as streamed chunks.
-    setAriaLiveText(forSpeechMultiline(lastShown.messageContent.content));
+    const text = forSpeechMultiline(lastShown.messageContent.content);
+    if (isStatus) announcedIdRef.current = lastShown.id;
+    // The same status message recurs from turn to turn and has to be read each time.
+    setAriaLiveText(isStatus ? markRepeatRef.current(text) : text);
   }, [transcriptStore, transcriptStore.messages.length, setAriaLiveText]);
 
   useEffect(() => {

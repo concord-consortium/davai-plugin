@@ -71,3 +71,7 @@ it("announces nothing for an error payload or an unknown tool", () => {
   expect(announcementFor("create_graph", { status: "error", error: "bad" })).toBeNull();
   expect(announcementFor("no_such_tool", {})).toBeNull();
 });
+
+it.each([undefined, null, "median"])("announces nothing, without throwing, when the request is %p", (request) => {
+  expect(announcementFor("create_graph", request as any)).toBeNull();
+});

@@ -1,3 +1,5 @@
+import { IToolRequestError } from "../types";
+
 // The backend's focused tool set; a turn that does not ask for it gets the general API tools.
 export const kToolset = 2;
 
@@ -18,10 +20,16 @@ const adornmentName = (type: unknown) => {
 const joinNames = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
+// A tool call the server could not prepare comes back as an error payload rather than a
+// normal CODAP request.
+export const isToolRequestError = (request: unknown): request is IToolRequestError =>
+  typeof request === "object" && request !== null && (request as IToolRequestError).status === "error";
+
 // What to say while a tool call runs, so the wait is not silent. Null means say nothing.
 export const announcementFor = (type: string, request: Record<string, unknown>): string | null => {
-  // A call the server could not prepare is only answered, never run.
-  if (request.status === "error") return null;
+  // Nothing is said for a call that will only be answered with an error, and this must not
+  // throw: the call would go unanswered.
+  if (typeof request !== "object" || request === null || isToolRequestError(request)) return null;
   switch (type) {
     case "create_graph":
       return request.yAttribute

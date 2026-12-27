@@ -9,7 +9,7 @@ import {
 } from "../utils/codap-api-utils";
 import { isGraphSonifiable } from "../utils/graph-sonification-utils";
 import { ChatTranscriptModel } from "./chat-transcript-model";
-import { IToolCallData, IToolRequestError, IMessageResponse, ToolOutput } from "../types";
+import { IToolCallData, IMessageResponse, ToolOutput } from "../types";
 import { WsTransport, SeedMessage } from "../utils/ws-transport";
 import { getAgentCoreConnectUrl } from "../utils/agentcore-auth";
 import { getAgentCoreConfig } from "../utils/agentcore-config";
@@ -17,7 +17,7 @@ import { localLlmService } from "../utils/local-llm/local-llm-service";
 import { runLocalTurn } from "../utils/local-llm/local-llm-loop";
 import { buildLocalSystemPrompt, buildTranscriptTurns } from "../utils/local-llm/local-llm-prompt";
 import { initializeLocalTools, dispatchTool, buildToolDocs, ILocalToolContext } from "../utils/local-llm/tools";
-import { announcementFor, isRegistryTool, kToolset } from "../utils/hosted-tools";
+import { announcementFor, isRegistryTool, isToolRequestError, kToolset } from "../utils/hosted-tools";
 import { buildGraphSeed, buildSchemaDigest, deriveCurrentGraphId } from "../utils/local-llm/local-llm-prefetch";
 import { runLocalEval, summarizeEval, IEvalTurnResult } from "../utils/local-llm/eval/eval-runner";
 import { IEvalCase } from "../utils/local-llm/eval/eval-cases";
@@ -27,12 +27,6 @@ import { IUsage, costForUsage, PRICES_AS_OF } from "../utils/model-pricing";
 // wholesale array reassignment), so re-import / hot-reload / multiple AssistantModel instances
 // never double-register or leak stale tool objects.
 initializeLocalTools();
-
-// A tool call the server could not prepare comes back as an error payload rather
-// than a normal CODAP request. This guard narrows the union so the normal path can
-// safely use action/resource/etc.
-const isToolRequestError = (request: IToolCallData["request"]): request is IToolRequestError =>
-  "status" in request && request.status === "error";
 
 // Best-effort transcript -> seed messages for WebSocket idle re-seed (after a
 // microVM recycle). Only user/assistant text is replayed; debug entries are skipped.
@@ -364,6 +358,9 @@ export const AssistantModel = types
         // A tool call the server couldn't prepare comes back as an error payload.
         // Forward it straight back as the tool result (no CODAP round-trip) so the
         // tool_use is still answered and the model can recover in this same turn.
+        if (typeof data.request !== "object" || data.request === null) {
+          throw new Error("Tool call has no request");
+        }
         if (isToolRequestError(data.request)) {
           self.addDbgMsg("Tool call could not be prepared", formatJsonMessage(data.request));
           return JSON.stringify(data.request);
