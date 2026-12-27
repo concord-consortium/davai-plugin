@@ -284,6 +284,60 @@ describe("test load app", () => {
       expect(region()).toBe("Newer text");
     });
 
+    describe("when the student cancels", () => {
+      const kCancelled = "I've cancelled processing your message.";
+      const spoken = () =>
+        (window.speechSynthesis.speak as jest.Mock).mock.calls.map(([utterance]) => utterance.text);
+      const cancel = () => fireEvent.click(screen.getByTestId("chat-input-cancel"));
+      const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)));
+
+      beforeEach(() => {
+        (mockAppConfig as any).readAloudEnabled = true;
+        mockAssistantStore.isResponding = true;
+        mockAssistantStore.handleCancel.mockImplementation(() => addAnnouncement(kCancelled));
+      });
+      afterEach(() => {
+        (mockAppConfig as any).readAloudEnabled = false;
+        mockAssistantStore.handleCancel.mockReset();
+      });
+
+      it("speaks the confirmation and not an announcement that was still waiting", async () => {
+        renderWithProbe();
+        addAnnouncement("Looking at the data.");
+        cancel();
+        await settle();
+
+        expect(spoken()).toEqual([kCancelled]);
+      });
+
+      it("stops what is being spoken and drops what is queued behind it", async () => {
+        renderWithProbe();
+        addAnnouncement("Looking at the data.");
+        await waitFor(() => expect(spoken()).toEqual(["Looking at the data."]));
+        addAnnouncement("Working in CODAP.");
+        await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(2));
+        const [[speaking]] = (window.speechSynthesis.speak as jest.Mock).mock.calls;
+
+        cancel();
+        expect(window.speechSynthesis.cancel).toHaveBeenCalled();
+        act(() => speaking.onend());
+        await settle();
+
+        expect(spoken()).toEqual(["Looking at the data.", kCancelled]);
+      });
+
+      it("does not speak the rest of a reply that was still arriving", async () => {
+        renderWithProbe();
+        let id = "";
+        act(() => { id = transcript.addStreamingMessage(DAVAI_SPEAKER, { content: "The graph shows" }); });
+        cancel();
+        act(() => transcript.finalizeStreamingMessage(id, "The graph shows"));
+        await settle();
+
+        expect(spoken()).toEqual([kCancelled]);
+      });
+    });
+
     it("does not read a reply that debug rows were added after", () => {
       renderWithProbe();
       act(() => {

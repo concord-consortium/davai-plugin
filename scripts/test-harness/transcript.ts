@@ -83,6 +83,8 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     costUsd: priced ? total("estCost") : null,
     inputTokens: total("input_tokens"),
     outputTokens: total("output_tokens"),
+    // The backend can call the model more than once for one usage entry.
+    modelCalls: usages.reduce((sum, usage) => sum + (usage.modelCalls ?? 1), 0),
     toolCalls,
     codapRequests: contents("Request sent to CODAP").map(parseJson).filter(request => request !== null),
     codapResponses: contents("Response from CODAP").map(parseOrKeep),

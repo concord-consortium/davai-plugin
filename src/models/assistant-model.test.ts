@@ -2,7 +2,8 @@ import { types } from "mobx-state-tree";
 import { AssistantModel } from "./assistant-model";
 import { ChatTranscriptModel } from "./chat-transcript-model";
 import { GraphSonificationModel } from "./graph-sonification-model";
-import { DAVAI_SPEAKER, USER_SPEAKER } from "../constants";
+import { DAVAI_SPEAKER, DEBUG_SPEAKER, USER_SPEAKER } from "../constants";
+import { formatJsonMessage } from "../utils/utils";
 
 jest.mock("../utils/ws-transport", () => ({
   WsTransport: jest.fn().mockImplementation(() => ({
@@ -1814,7 +1815,44 @@ describe("handleCancel debug log", () => {
   });
 });
 
+describe("the hosted cancel confirmation", () => {
+  afterEach(() => { jest.clearAllMocks(); });
+
+  it("is an announcement, so it is read aloud and stays out of the model's history", async () => {
+    const store = createStore();
+    store.handleMessageSubmit("hello");
+    await Promise.resolve();
+    store.handleCancel();
+
+    const confirmation = store.transcriptStore.messages.find((m) => /cancelled processing/.test(m.messageContent.content));
+    expect(confirmation?.speaker).toBe(DAVAI_SPEAKER);
+    expect(confirmation?.messageContent.kind).toBe("announcement");
+    expect(buildTranscriptTurns(store.transcriptStore.messages)).toEqual([]);
+    // What the transport replays to a fresh backend.
+    expect(WsTransportMock.mock.calls[0][0].onReconnect()).toEqual([]);
+  });
+});
+
 describe("session usage accumulation", () => {
+  it("records how many model calls the usage covers, without changing the cost", async () => {
+    const store = createStore();
+    store.setLlmId(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
+    const usage = { input_tokens: 100, output_tokens: 10 };
+    mockTurns(
+      { status: "requires_action", tool_call_id: "c1", type: "no_such_tool", request: {}, usage, modelCalls: 3 },
+      { response: "Done.", usage });
+
+    await store.handleMessageSubmit("hello");
+
+    const entries = store.transcriptStore.messages
+      .filter((m) => m.messageContent.description === "Token usage")
+      .map((m) => JSON.parse(m.messageContent.content));
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({ ...entries[1], modelCalls: 3 });
+    // A backend that does not report the number leaves it out.
+    expect(entries[1]).not.toHaveProperty("modelCalls");
+  });
+
   it("accumulates usage per model and prices the session (caching-aware)", () => {
     const store = createStore();
     store.setLlmId(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
@@ -2009,6 +2047,73 @@ describe("hosted focused tools", () => {
     expect(getGraphDetails).toHaveBeenCalledTimes(1);
   });
 
+  describe("the ID of a graph it created", () => {
+    const lifeSpanPlot = { ...heightPlot, name: "LifeSpan", title: "LifeSpan" };
+    const created = "Created graph \"LifeSpan\" (LifeSpan). It is now available for describing or sonifying.";
+
+    const createGraph = toolCall("create_graph", { dataContext: "Mammals", xAttribute: "LifeSpan" });
+
+    it("ends the create_graph result, and the next frame lists the graph", async () => {
+      const store = await createHostedStore();
+      (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce([]);
+      await store.updateGraphs();
+      sendRequest.mockResolvedValue({ success: true });
+      const runTurn = mockTurns(createGraph, { response: "Done." });
+      const graphs = [{ ...lifeSpanPlot, id: 7 }];
+      (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce(graphs);
+
+      await store.handleMessageSubmit("graph the life spans");
+
+      expect(runTurn.mock.calls[0][0].graphs).toEqual([]);
+      const [toolTurn] = runTurn.mock.calls[1];
+      expect(toolTurn.message.content).toBe(`${created} Its graph ID is 7.`);
+      expect(toolTurn.graphs).toEqual(graphs);
+      expect(toolTurn.dataContexts).toEqual({ Mammals: mammals });
+    });
+
+    it("is not given when the graph could not be created", async () => {
+      const store = await createHostedStore();
+      sendRequest.mockImplementation(async () => {
+        // A graph the student made meanwhile is not the one that was asked for.
+        (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce([heightPlot, { id: 12 }]);
+        await store.updateGraphs();
+        return { success: false, error: "no" };
+      });
+
+      expect(await store.processToolCall(createGraph as any)).toBe("Graph creation failed: no.");
+    });
+
+    it("is left out of the local model's result", async () => {
+      const store = await createHostedStore();
+      store.setLlmId(JSON.stringify({ id: "Qwen3-1.7B-q4f16_1-MLC", provider: "Local" }));
+      sendRequest.mockResolvedValue({ success: true });
+      (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce([heightPlot, { ...lifeSpanPlot, id: 12 }]);
+      let result = "";
+      (runLocalTurn as jest.Mock).mockImplementationOnce(async ({ executeTool }: any) => {
+        result = await executeTool("create_graph", createGraph.request);
+        return "Done.";
+      });
+
+      await store.handleMessageSubmitLocalLlm("graph the life spans");
+
+      expect(result).toBe(created);
+      expect(store.transcriptStore.messages.map((m: any) => m.messageContent.description))
+        .not.toContain("Request sent to CODAP");
+    });
+
+    it.each([
+      ["is new", [heightPlot, { ...lifeSpanPlot, id: 12 }], `${created} Its graph ID is 12.`],
+      ["is the latest of several new ones", [heightPlot, { id: 12 }, { id: 9 }], `${created} Its graph ID is 12.`],
+      ["is not in the list", [heightPlot], created],
+    ])("is given when it %s", async (_case, graphs, expected) => {
+      const store = await createHostedStore();
+      sendRequest.mockResolvedValue({ success: true });
+      (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce(graphs);
+
+      expect(await store.processToolCall(createGraph as any)).toBe(expected);
+    });
+  });
+
   it("answers get_graph with the image and the graph data", async () => {
     sendRequest.mockResolvedValue({ success: true, values: { exportDataUri: "data:image/png;base64,AAAA" } });
     (getGraphData as jest.Mock).mockResolvedValueOnce({ caseCount: 2 });
@@ -2053,6 +2158,28 @@ describe("hosted focused tools", () => {
 
     expect(sendRequest).toHaveBeenCalledTimes(1);
     expect(runTurn.mock.calls.map(([body]) => body.kind)).toEqual(["message"]);
+  });
+
+  it("logs each CODAP request a focused tool makes, as create_request does", async () => {
+    const store = await createHostedStore();
+    mockTurns(toolCall("create_adornment", { types: ["mean", "median"] }), { response: "Done." });
+    const responses = [
+      { success: true, values: { data: [{ mean: 1 }] } }, { success: true, values: { data: [{ median: 2 }] } },
+    ];
+    responses.forEach((response) => sendRequest.mockResolvedValueOnce(response));
+
+    await store.handleMessageSubmit("add them");
+
+    const rows = store.transcriptStore.messages
+      .filter((m: any) => / CODAP$/.test(m.messageContent.description ?? ""))
+      .map((m: any) => [m.speaker, m.messageContent.description, m.messageContent.content]);
+    const request = (type: string) => ({ action: "create", resource: "component[7].adornment", values: { type } });
+    expect(rows).toEqual([
+      [DEBUG_SPEAKER, "Request sent to CODAP", formatJsonMessage(request("Mean"))],
+      [DEBUG_SPEAKER, "Response from CODAP", formatJsonMessage(responses[0])],
+      [DEBUG_SPEAKER, "Request sent to CODAP", formatJsonMessage(request("Median"))],
+      [DEBUG_SPEAKER, "Response from CODAP", formatJsonMessage(responses[1])],
+    ]);
   });
 
   describe("saying what a tool is doing", () => {
@@ -2131,8 +2258,15 @@ describe("hosted focused tools", () => {
       respond(codapRequest());
       await pending;
 
-      expect(announcements(store)).toEqual([]);
+      expect(announcements(store)).toEqual(["I've cancelled processing your message."]);
       expect(sendRequest).not.toHaveBeenCalled();
+    });
+
+    it("says the same thing again when the model wrote text in between", async () => {
+      const store = await submit(
+        codapRequest(), { ...codapRequest(), response: "Trying again." }, codapRequest(), { response: "Done." });
+
+      expect(announcements(store)).toEqual(["Working in CODAP.", "Working in CODAP."]);
     });
 
     it.each(["create_graph", "get_graph"])("still answers a %s call that has no request", async (type) => {

@@ -23,6 +23,7 @@ export interface TurnRecord {
   firstTokenMs: number | null;                       // to the first word of the final answer, after any tool calls
   completedMs: number | null;
   costUsd: number | null; inputTokens: number; outputTokens: number;
+  modelCalls: number;                                // how many model calls the cost and tokens add up
   toolCalls: ToolCall[]; codapRequests: any[]; codapResponses: any[];
   datasetSummary: string | null; graphData: string[];
   backendAnswered: boolean;                          // a model call was reported, or words arrived

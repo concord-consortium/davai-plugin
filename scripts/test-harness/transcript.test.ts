@@ -27,6 +27,14 @@ it("builds a turn from a tool-using exchange", () => {
     [{ type: "create_request", request: { action: "get", resource: "dataDisplay[7]" }, output: null }]);
 });
 
+it("adds up the model calls behind the turn's usage", () => {
+  const usage = (extra: object) => e("Debug Log", "Token usage", JSON.stringify({ input_tokens: 1, output_tokens: 1, ...extra }));
+  const modelCalls = (...entries: ReturnType<typeof e>[]) => turnFromEntries("scripted", "x", entries, false).modelCalls;
+  // An entry from a backend that does not report the number stands for one call.
+  expect(modelCalls(usage({ modelCalls: 3 }), usage({}), usage({ modelCalls: 1 }))).toBe(5);
+  expect(modelCalls()).toBe(0);
+});
+
 it("marks a failed turn and leaves its timing empty", () => {
   const turn = turnFromEntries("scripted", "x", [
     e("Debug Log", "Failed to handle message submit", "{}"), e("DAVAI", "", kErrorReply)], false);

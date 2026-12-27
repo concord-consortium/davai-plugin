@@ -149,7 +149,8 @@ export const AssistantModel = types
     // llmId the REQUEST was sent with — attribution must not re-read self.llmId,
     // or a model switch while a turn is in flight books the old model's tokens
     // under the new one. Undefined usage = provider/path reports none — no-op.
-    recordUsage(usage?: IUsage, llmIdJson?: string) {
+    // modelCalls is how many model calls the usage adds up.
+    recordUsage(usage?: IUsage, llmIdJson?: string, modelCalls?: number) {
       if (!usage || typeof usage.input_tokens !== "number") return;
       let id = "unknown";
       try { id = JSON.parse(llmIdJson ?? self.llmId).id; } catch { /* keep "unknown" */ }
@@ -167,7 +168,7 @@ export const AssistantModel = types
       });
       self.transcriptStore.addMessage(DEBUG_SPEAKER, {
         description: "Token usage",
-        content: formatJsonMessage({ model: id, ...usage, ...(cost ? { estCost: cost.totalCost } : {}) }),
+        content: formatJsonMessage({ model: id, ...usage, modelCalls, ...(cost ? { estCost: cost.totalCost } : {}) }),
       });
     },
     setShowLoadingIndicator(show: boolean) {
@@ -313,14 +314,18 @@ export const AssistantModel = types
     // executors run from async continuations outside any MST action context, and a bare flow()
     // call there throws "a mst flow must always have a parent context". Routing through
     // registered actions (via self / root store) self-roots a new context.
-    // When isCurrent turns false (the turn was cancelled), the tool can send CODAP nothing more.
+    // Only a hosted turn passes isCurrent. When it turns false (the turn was cancelled), the tool
+    // can send CODAP nothing more. The test harness reads the logged requests and responses.
     const buildToolContext = (isCurrent?: () => boolean): ILocalToolContext => {
       const root = getRoot(self) as any;
       return {
         sendCODAPRequest: isCurrent
           ? async (request) => {
               if (!isCurrent()) throw new Error("Turn was cancelled");
-              return sendCODAPRequest(request);
+              self.addDbgMsg("Request sent to CODAP", formatJsonMessage(request));
+              const response = await sendCODAPRequest(request);
+              self.addDbgMsg("Response from CODAP", formatJsonMessage(response));
+              return response;
             }
           : sendCODAPRequest,
         dataContexts: () => self.dataContexts ?? {},
@@ -368,7 +373,15 @@ export const AssistantModel = types
 
         if (isRegistryTool(data.type)) {
           const isCurrent = messageId === undefined ? undefined : () => self.currentMessageId === messageId;
-          return yield dispatchTool(data.type, { ...data.request }, buildToolContext(isCurrent));
+          const graphIds = (): number[] => (self.graphs ?? []).map((graph: any) => Number(graph.id));
+          const idsBefore = graphIds();
+          const output: string = yield dispatchTool(data.type, { ...data.request }, buildToolContext(isCurrent));
+          // get_graph and sonify_graph take an ID, which the shared tool's result does not give.
+          // CODAP's IDs increase, so the highest new one is the graph just made.
+          const newIds = graphIds().filter((id) => !idsBefore.includes(id));
+          return data.type === "create_graph" && output.startsWith("Created graph") && newIds.length
+            ? `${output} Its graph ID is ${Math.max(...newIds)}.`
+            : output;
         } else if (data.type === "create_request" || data.type === "get_graph") {
           const { action, resource, values } = data.type === "get_graph"
             ? { action: "get", resource: `dataDisplay[${data.request.graphID}]`, values: undefined }
@@ -489,6 +502,8 @@ export const AssistantModel = types
           threadId: self.threadId,
           effort: self.effort,
           toolset: kToolset,
+          dataContexts: self.dataContexts,
+          graphs: self.graphs,
           message: {
             tool_call_id: toolCallId,
             content
@@ -506,7 +521,7 @@ export const AssistantModel = types
         }
         // Record here (not in the caller) so the tokens are attributed to the
         // llmId THIS tool round was sent with, even across a mid-turn model switch.
-        self.recordUsage(wsOut?.usage, reqBody.llmId);
+        self.recordUsage(wsOut?.usage, reqBody.llmId, wsOut?.modelCalls);
         return wsOut;
       } catch (err) {
         console.error("Failed to send tool output:", err);
@@ -557,7 +572,7 @@ export const AssistantModel = types
         }
         let data: IMessageResponse | null = wsOut;
 
-        self.recordUsage(data?.usage, reqBody.llmId);
+        self.recordUsage(data?.usage, reqBody.llmId, data?.modelCalls);
         self.addDbgMsg("Response from server", formatJsonMessage(data));
 
         // Tool calls: any user-facing text the model emitted before this tool call is
@@ -566,7 +581,7 @@ export const AssistantModel = types
         // captures it even when streaming display is off (finalizeStream finalizes an
         // in-progress streamed message in place, or adds + announces it when nothing
         // was streamed). With no pre-tool text, just close out any partial stream and say
-        // what the tool is doing, unless that was the last thing said this turn.
+        // what the tool is doing, unless that was the last thing DAVAI said this turn.
         let lastAnnouncement: string | null = null;
         while (data?.status === "requires_action" && data?.tool_call_id) {
           // Cancel landed during a tool round: stop before executing the CODAP action.
@@ -577,6 +592,7 @@ export const AssistantModel = types
           }
           if (typeof data.response === "string" && data.response.trim()) {
             self.finalizeStream(data.response);
+            lastAnnouncement = null;
           } else {
             self.finishStream(true);
             const { type, request } = data as unknown as IToolCallData;
@@ -889,7 +905,7 @@ export const AssistantModel = types
         if (self.currentMessageId && self.threadId) {
           self.setShowLoadingIndicator(false);
 
-          self.addDavaiMsg("I've cancelled processing your message.");
+          self.addDavaiAnnouncement("I've cancelled processing your message.");
 
           // Cancellation is a frame on the live socket, which aborts the in-flight turn
           // server-side. The abort races the result frame though (it is only checked

@@ -293,6 +293,9 @@ export const App = observer(() => {
   }, [appConfig.isDevMode, assistantStore, transcriptStore]);
 
   const handleCancel = () => {
+    // Suppressing as well as stopping keeps the end of a half-written reply from being read. The
+    // cancel confirmation lifts it, and is the last thing heard.
+    speechService.stopAndSuppress();
     assistantStore.handleCancel();
   };
 
