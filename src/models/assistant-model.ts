@@ -17,6 +17,7 @@ import { localLlmService } from "../utils/local-llm/local-llm-service";
 import { runLocalTurn } from "../utils/local-llm/local-llm-loop";
 import { buildLocalSystemPrompt, buildTranscriptTurns } from "../utils/local-llm/local-llm-prompt";
 import { initializeLocalTools, dispatchTool, buildToolDocs, ILocalToolContext } from "../utils/local-llm/tools";
+import { isRegistryTool, kToolset } from "../utils/hosted-tools";
 import { buildGraphSeed, buildSchemaDigest, deriveCurrentGraphId } from "../utils/local-llm/local-llm-prefetch";
 import { runLocalEval, summarizeEval, IEvalTurnResult } from "../utils/local-llm/eval/eval-runner";
 import { IEvalCase } from "../utils/local-llm/eval/eval-cases";
@@ -313,7 +314,52 @@ export const AssistantModel = types
       }
     });
 
-    const processToolCall = flow(function* (data: IToolCallData) {
+    // ILocalToolContext carries only plain utilities and REGISTERED actions
+    // (updateDataContexts/updateGraphs/setSelectedGraphID), never a bare flow closure: tool
+    // executors run from async continuations outside any MST action context, and a bare flow()
+    // call there throws "a mst flow must always have a parent context". Routing through
+    // registered actions (via self / root store) self-roots a new context.
+    // When isCurrent turns false (the turn was cancelled), the tool can send CODAP nothing more.
+    const buildToolContext = (isCurrent?: () => boolean): ILocalToolContext => {
+      const root = getRoot(self) as any;
+      return {
+        sendCODAPRequest: isCurrent
+          ? async (request) => {
+              if (!isCurrent()) throw new Error("Turn was cancelled");
+              return sendCODAPRequest(request);
+            }
+          : sendCODAPRequest,
+        dataContexts: () => self.dataContexts ?? {},
+        graphs: () => self.graphs ?? [],
+        // The store's explicit selection wins; a single-graph document falls back to that
+        // graph, since clicking a graph in CODAP never sets the store's selection (only
+        // auto-select-on-create/titleChange and the Sonification panel's menu do) — see
+        // deriveCurrentGraphId.
+        selectedGraphId: () => deriveCurrentGraphId(root.sonificationStore?.selectedGraphID, self.graphs ?? []),
+        setSelectedGraphID: (graphId) => root.sonificationStore.setSelectedGraphID(graphId),
+        // Cast to `any`: TS doesn't see updateDataContexts/updateGraphs on `self` until this
+        // `.actions()` block's `return` adds them to the live instance.
+        refreshDataContexts: async () => { await (self as any).updateDataContexts(); },
+        // Two separate stores, both needing a refresh after create_graph: updateGraphs refills
+        // the assistant's own graph list (self.graphs, used above for name resolution), while
+        // setGraphs({ selectNewest: true }) is the sonification store's registered flow that
+        // makes the newly created graph auto-selected. Without this second call graph creation
+        // would succeed but the Sonification menu would never pick up the new graph.
+        refreshGraphs: async () => {
+          await (self as any).updateGraphs();
+          await root.sonificationStore.setGraphs({ selectNewest: true });
+        },
+        // update_graph mutates an EXISTING graph, so there is no "newest" graph to select —
+        // refreshGraphs's setGraphs({ selectNewest: true }) call above would be a no-op in that
+        // case (setGraphs only reassigns selection when it finds a graph id NOT already in its
+        // snapshot), but relying on that being a no-op is fragile. This bare refill (no
+        // selectNewest follow-up at all) is the honest "just refresh the list" primitive for
+        // tools that must never disturb the current sonification selection.
+        refreshGraphList: async () => { await (self as any).updateGraphs(); },
+      };
+    };
+
+    const processToolCall = flow(function* (data: IToolCallData, messageId?: string) {
       try {
         // A tool call the server couldn't prepare comes back as an error payload.
         // Forward it straight back as the tool result (no CODAP round-trip) so the
@@ -323,8 +369,13 @@ export const AssistantModel = types
           return JSON.stringify(data.request);
         }
 
-        if (data.type === "create_request") {
-          const { action, resource, values } = data.request;
+        if (isRegistryTool(data.type)) {
+          const isCurrent = messageId === undefined ? undefined : () => self.currentMessageId === messageId;
+          return yield dispatchTool(data.type, { ...data.request }, buildToolContext(isCurrent));
+        } else if (data.type === "create_request" || data.type === "get_graph") {
+          const { action, resource, values } = data.type === "get_graph"
+            ? { action: "get", resource: `dataDisplay[${data.request.graphID}]`, values: undefined }
+            : data.request;
           const request = { action, resource, values };
 
           self.addDbgMsg("Request sent to CODAP", formatJsonMessage(request));
@@ -341,8 +392,7 @@ export const AssistantModel = types
           // plugin that initiated the change, so nothing else will. The resource may be the
           // bare "component" or the dataContext-scoped "dataContext[...].component" form —
           // the LLM emits both and CODAP accepts both. Refresh BOTH stores (assistant graph
-          // context + sonification menu), mirroring the local path's refreshGraphs (its
-          // toolCtx blocks in handleMessageSubmitLocalLlm and runLocalEvalTurns).
+          // context + sonification menu), mirroring buildToolContext's refreshGraphs.
           if (action === "create" && /(^|\.)component$/.test(resource) && values?.type === "graph") {
             const root = getRoot(self) as any;
             yield updateGraphs();
@@ -388,6 +438,7 @@ export const AssistantModel = types
             return `The graph "${graph.name || graph.id}" is not a numeric scatter plot or univariate dot plot. Tell the user they must select a numeric scatter plot or univariate dot plot to proceed.`;
           }
         }
+        return JSON.stringify({ status: "error", error: `Unknown tool ${data.type}` });
       } catch (err) {
         console.error("Failed to handle tool call:", err);
         self.addDbgMsg("Failed to handle tool call", formatJsonMessage(err));
@@ -440,6 +491,7 @@ export const AssistantModel = types
           llmId: self.llmId,
           threadId: self.threadId,
           effort: self.effort,
+          toolset: kToolset,
           message: {
             tool_call_id: toolCallId,
             content
@@ -489,6 +541,7 @@ export const AssistantModel = types
           llmId: self.llmId,
           threadId: self.threadId,
           effort: self.effort,
+          toolset: kToolset,
           dataContexts: self.dataContexts,
           graphs: self.graphs,
           message: messageText,
@@ -529,7 +582,7 @@ export const AssistantModel = types
             self.finishStream(true);
           }
           self.setShowLoadingIndicator(true); // re-show "Processing" for this tool phase
-          const toolOutput = yield processToolCall(data as IToolCallData);
+          const toolOutput = yield processToolCall(data as IToolCallData, messageId);
           // Cancel landed while the CODAP action ran: don't start another model round.
           if (self.currentMessageId !== messageId) {
             self.addDbgMsg("Discarding tool output of cancelled turn", messageId);
@@ -625,46 +678,7 @@ export const AssistantModel = types
             ? msgs.slice()
             : [...msgs.slice(0, lastMatchIndex), ...msgs.slice(lastMatchIndex + 1)];
 
-        // ILocalToolContext carries only plain utilities and REGISTERED actions
-        // (updateDataContexts/updateGraphs/setSelectedGraphID), never a bare flow closure: tool
-        // executors run from runLocalTurn's async continuation, outside any MST action context,
-        // and a bare flow() call there throws "a mst flow must always have a parent context".
-        // Routing through registered actions (via self / root store) self-roots a new context.
-        const root = getRoot(self) as any;
-        const toolCtx: ILocalToolContext = {
-          sendCODAPRequest,
-          dataContexts: () => self.dataContexts ?? {},
-          graphs: () => self.graphs ?? [],
-          // The store's explicit selection wins; a single-graph document falls back to that
-          // graph, since clicking a graph in CODAP never sets the store's selection (only
-          // auto-select-on-create/titleChange and the Sonification panel's menu do) — see
-          // deriveCurrentGraphId.
-          selectedGraphId: () => deriveCurrentGraphId(root.sonificationStore?.selectedGraphID, self.graphs ?? []),
-          setSelectedGraphID: (graphId) => root.sonificationStore.setSelectedGraphID(graphId),
-          // Cast to `any`: same-block sibling-action reference (see the `processToolCall`
-          // executeTool comment above) — TS doesn't see updateDataContexts/updateGraphs on
-          // `self` until this same `.actions()` block's `return` adds them to the live instance.
-          refreshDataContexts: async () => { await (self as any).updateDataContexts(); },
-          // Two separate stores, both needing a refresh after create_graph: updateGraphs refills
-          // the assistant's own graph list (self.graphs, used above for name resolution), while
-          // setGraphs({ selectNewest: true }) is the sonification store's registered flow that
-          // makes the newly created graph auto-selected — the same auto-select the server path
-          // gets from the processToolCall guard above. Without this second call the local path's
-          // graph creation would succeed but the Sonification menu would never pick up the new
-          // graph. setGraphs is a registered flow on another node, so — like setSelectedGraphID
-          // above — it's safely callable from this async continuation.
-          refreshGraphs: async () => {
-            await (self as any).updateGraphs();
-            await root.sonificationStore.setGraphs({ selectNewest: true });
-          },
-          // update_graph mutates an EXISTING graph, so there is no "newest" graph to select —
-          // refreshGraphs's setGraphs({ selectNewest: true }) call above would be a no-op in that
-          // case (setGraphs only reassigns selection when it finds a graph id NOT already in its
-          // snapshot), but relying on that being a no-op is fragile. This bare refill (no
-          // selectNewest follow-up at all) is the honest "just refresh the list" primitive for
-          // tools that must never disturb the current sonification selection.
-          refreshGraphList: async () => { await (self as any).updateGraphs(); },
-        };
+        const toolCtx = buildToolContext();
         // Reuses the existing effort machinery as the thinking toggle: effort "think" turns
         // Qwen3 thinking on (via the /think prompt switch) and doubles the completion-token
         // budget below (thinking consumes completion tokens; the default 1024 would truncate
@@ -771,25 +785,7 @@ export const AssistantModel = types
 
         self.addDavaiAnnouncement(`Running ${cases.length} local eval case${cases.length === 1 ? "" : "s"}…`);
 
-        const toolCtx: ILocalToolContext = {
-          sendCODAPRequest,
-          dataContexts: () => self.dataContexts ?? {},
-          graphs: () => self.graphs ?? [],
-          selectedGraphId: () => deriveCurrentGraphId(root.sonificationStore?.selectedGraphID, self.graphs ?? []),
-          setSelectedGraphID: (graphId) => root.sonificationStore.setSelectedGraphID(graphId),
-          refreshDataContexts: async () => { await (self as any).updateDataContexts(); },
-          // Same dual-store refresh as handleMessageSubmitLocalLlm's toolCtx (see its comment):
-          // updateGraphs refills self.graphs, and setGraphs({ selectNewest: true }) is what makes
-          // the Sonification menu auto-select a graph created via create_graph during an eval run.
-          refreshGraphs: async () => {
-            await (self as any).updateGraphs();
-            await root.sonificationStore.setGraphs({ selectNewest: true });
-          },
-          // Same no-selectNewest refill as handleMessageSubmitLocalLlm's toolCtx (see its comment)
-          // — used by update_graph so an eval run mutating an existing graph never disturbs
-          // selection the way create_graph's auto-select intentionally does.
-          refreshGraphList: async () => { await (self as any).updateGraphs(); },
-        };
+        const toolCtx = buildToolContext();
         // Same thinking wiring as handleMessageSubmitLocalLlm (see its comment): effort "think"
         // enables the /think prompt switch and doubles the completion-token budget.
         const thinking = self.effort === "think";
