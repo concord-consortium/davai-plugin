@@ -1,5 +1,6 @@
 import { ToolMessage, type BaseMessage } from "@langchain/core/messages";
 import { tool } from "@langchain/core/tools";
+import { kToolset2Specs, type ToolSpec } from "./toolset-schemas.js";
 
 type SimpleTool = {
   invoke: (input: unknown) => Promise<string>;
@@ -75,7 +76,7 @@ const coerceGraphIdtoInteger = (v: unknown): number => {
   throw new Error("Invalid or missing graphID");
 };
 
-export const createRequestTool = tool(
+const makeCreateRequestTool = (description: string) => tool(
   async (rawArgs: unknown) => {
     try {
       const args = normalizeArgs<CreateRequestParams>(rawArgs);
@@ -90,9 +91,20 @@ export const createRequestTool = tool(
   },
   {
     name: "create_request",
-    description: "Create a request to send to the CODAP Data Interactive API",
+    description,
     schema: createRequestJsonSchema as any,
   }
+);
+
+export const createRequestTool = makeCreateRequestTool(
+  "Create a request to send to the CODAP Data Interactive API"
+);
+
+// With focused tools on offer, the generic tool is the fallback and the API reference is no
+// longer in the system prompt, so the model needs to be told both things here.
+const fallbackCreateRequestTool = makeCreateRequestTool(
+  "Send any other request to the CODAP Data Interactive API. Use this only when no other tool fits. " +
+  "Call get_codap_api_reference first if you have not seen the API reference in this conversation."
 );
 
 export const sonifyGraphTool = tool(
@@ -135,13 +147,39 @@ export const getDatasetSummaryTool = tool(
   }
 );
 
-export const tools: SimpleTool[] = [
-  createRequestTool as any, sonifyGraphTool as any, getDatasetSummaryTool as any
-];
+// The plugin does the work of these tools; the server only passes the validated arguments on.
+const makePassThroughTool = ({ name, description, schema }: ToolSpec) => tool(
+  async (rawArgs: unknown) => {
+    const args = normalizeArgs<Record<string, unknown>>(rawArgs);
+    if (name === "get_graph") {
+      return JSON.stringify({ ...args, graphID: coerceGraphIdtoInteger(args.graphID) });
+    }
+    return JSON.stringify(args);
+  },
+  { name, description, schema: schema as any }
+);
 
-export const toolCallResponse = async (toolCall: any) => {
+export type Toolset = 1 | 2;
+
+export const toToolset = (value: unknown): Toolset => value === 2 ? 2 : 1;
+
+const toolsets: Record<Toolset, SimpleTool[]> = {
+  1: [createRequestTool as any, sonifyGraphTool as any, getDatasetSummaryTool as any],
+  2: [
+    ...kToolset2Specs.map((spec) => makePassThroughTool(spec) as any),
+    getDatasetSummaryTool as any,
+    sonifyGraphTool as any,
+    fallbackCreateRequestTool as any,
+  ],
+};
+
+export const toolsFor = (toolset: Toolset): SimpleTool[] => toolsets[toolset];
+
+export const tools: SimpleTool[] = toolsFor(1);
+
+export const toolCallResponse = async (toolCall: any, toolset: Toolset = 1) => {
   try {
-    const definedTool = tools.find((t) => t.name === toolCall.name);
+    const definedTool = toolsFor(toolset).find((t) => t.name === toolCall.name);
     if (!definedTool) throw new Error(`Tool ${toolCall.name} not found`);
 
     const toolResult = await (definedTool as any).invoke(toolCall.args);

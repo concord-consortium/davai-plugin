@@ -3,6 +3,8 @@ import { createRequestTool,
          sonifyGraphTool,
          tools,
          toolCallResponse,
+         toolsFor,
+         toToolset,
          extractToolCalls,
          getUnansweredToolCallIds,
          buildToolRepairMessages,
@@ -184,5 +186,48 @@ describe("get_dataset_summary tool", () => {
 
   it("is offered alongside the other two tools", () => {
     expect(tools.map((t) => t.name)).toEqual(["create_request", "sonify_graph", "get_dataset_summary"]);
+  });
+});
+
+describe("tool sets", () => {
+  it("keeps tool set 1 as the three existing tools", () => {
+    expect(toolsFor(1).map(t => t.name)).toEqual(["create_request", "sonify_graph", "get_dataset_summary"]);
+    expect(toolsFor(1)).toEqual(tools);
+  });
+  it("offers the fifteen tool-set-2 tools", () => {
+    expect(toolsFor(2).map(t => t.name).sort()).toEqual([
+      "create_adornment", "create_attribute", "create_graph", "create_request", "find_cases",
+      "get_case_values", "get_codap_api_reference", "get_dataset_summary", "get_graph", "get_stats",
+      "group_by", "select_cases", "sonify_graph", "update_attribute", "update_graph"]);
+  });
+  it("treats anything but the number 2 as tool set 1", () => {
+    expect([undefined, null, "2", 3, 1].map(toToolset)).toEqual([1, 1, 1, 1, 1]);
+    expect(toToolset(2)).toBe(2);
+  });
+  it("passes a focused tool call through to the plugin", async () => {
+    const out = await toolCallResponse(
+      { name: "create_graph", id: "t1", args: { dataContext: "Mammals", xAttribute: "LifeSpan" } }, 2);
+    expect(out).toEqual({ request: { dataContext: "Mammals", xAttribute: "LifeSpan" },
+      status: "requires_action", tool_call_id: "t1", type: "create_graph" });
+  });
+  it("passes the graph ID of get_graph through as a number", async () => {
+    const out = await toolCallResponse({ name: "get_graph", id: "t1", args: { graphID: 7 } }, 2);
+    expect(out).toMatchObject({ type: "get_graph", request: { graphID: 7 } });
+  });
+  it("answers a tool-set-2 tool asked of tool set 1 with an error the model can read", async () => {
+    const out = await toolCallResponse({ name: "create_graph", id: "t1", args: {} }, 1);
+    expect(out.request).toEqual({ status: "error", error: "Tool create_graph not found" });
+  });
+  it("runs the generic tool in tool set 2 whether or not the reference was fetched", async () => {
+    const out = await toolCallResponse(
+      { name: "create_request", id: "t2", args: { action: "get", resource: "dataContextList" } }, 2);
+    expect(out).toMatchObject({ type: "create_request", status: "requires_action",
+      request: { action: "get", resource: "dataContextList" } });
+  });
+  it("gives the generic tool a different description in tool set 2 only", () => {
+    const describe1 = (toolsFor(1).find(t => t.name === "create_request") as any).description;
+    const describe2 = (toolsFor(2).find(t => t.name === "create_request") as any).description;
+    expect(describe1).toBe("Create a request to send to the CODAP Data Interactive API");
+    expect(describe2).toContain("get_codap_api_reference");
   });
 });
