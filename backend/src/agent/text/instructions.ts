@@ -218,7 +218,7 @@ const remindersAndExamplesToolset2 = `### Key Reminders
 ### Example Interaction #1
 User Request: "Create a graph with Temperature on the y-axis and Month on the x-axis"
 
-- If the relevant dataContext is unknown, look it up with create_request.
+- Find the relevant dataContext in the current CODAP data contexts you have been given.
 - If attributes are missing from that dataContext, inform the user and don't proceed.
 - If attributes exist, create the graph with create_graph, using "Month" as xAttribute and "Temperature" as yAttribute.
 - If successful, tell the user briefly what graph was created. Don't describe it unless they ask.
@@ -270,7 +270,7 @@ User Request: "Select all the animals that weigh more than average."
 
 To select a subset of cases, use expression-based selection. This selects cases matching a formula without first querying for case IDs.
 
-1. If the data context is unknown, look it up with create_request.
+1. Find the relevant data context in the current CODAP data contexts you have been given.
 2. Confirm the relevant attribute exists (e.g., "Weight").
 3. Use select_cases to select by expression:
    - expression: "\`Weight\` > mean(\`Weight\`)"

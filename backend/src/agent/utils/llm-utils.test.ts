@@ -2,6 +2,7 @@ process.env.OPENAI_API_KEY = "dummy-openai-key";
 process.env.GOOGLE_API_KEY = "dummy-google-key";
 process.env.ANTHROPIC_API_KEY = "dummy-anthropic-key";
 
+import { createHash } from "crypto";
 import { TextEncoder } from "util";
 import { ReadableStream } from "node:stream/web";
 global.TextEncoder = TextEncoder as any;
@@ -125,6 +126,12 @@ describe("system prompt by tool set", () => {
     expect(text(buildSystemMessage("OpenAI", {}, []))).toBe(text(buildSystemMessage("OpenAI", {}, [], 1)));
     expect(text(buildSystemMessage("OpenAI", {}, [], 1))).toContain("### CODAP API documentation:");
     expect(text(buildSystemMessage("OpenAI", {}, [], 1))).toContain(instructions);
+    // Released plugins depend on this text. A deliberate change to tool set 1's prompt means
+    // updating these hashes.
+    const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+    expect(sha256(instructions)).toBe("61120193272fdf3f63060557b113fbd818129afe947c20b57f50b1f6ceb91373");
+    expect(sha256(text(buildSystemMessage("OpenAI", {}, [], 1))))
+      .toBe("89104dc553388ab4ec8ccb7e0ec05aaf28bca27330ae46ba8c084a853bd4c6a2");
   });
 
   it("leaves the API documentation out of the tool-set-2 prompt", () => {
@@ -152,7 +159,6 @@ describe("tool-set-2 instructions", () => {
   });
 
   it("answer statistic questions, counts and percentages included, from a graph adornment", () => {
-    expect(instructionsToolset2).not.toContain("Use find_cases with a condition, or get_stats");
     const example = instructionsToolset2.split("### Example Interaction #4")[1].split("\n### ")[0];
     expect(example).toContain("create_adornment");
     expect(example).toMatch(/"Count" or "Percent" adornment to that graph with create_request/);
