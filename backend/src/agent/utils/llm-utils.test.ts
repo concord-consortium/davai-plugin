@@ -61,7 +61,7 @@ import {
 } from "./llm-utils";
 import { kReferenceLoopReply, MAX_TOKENS } from "../constants";
 import { codapApiDoc } from "../text/codap-api-documentation";
-import { kApiReferenceToolName } from "./toolset-schemas";
+import { kApiReferenceToolName, kToolset2Specs } from "./toolset-schemas";
 import { descriptionGuidance } from "../text/description-templates";
 import { instructions, instructionsToolset2 } from "../text/instructions";
 import { toolsFor } from "./tool-utils";
@@ -170,7 +170,15 @@ describe("tool-set-2 instructions", () => {
   it("answer statistic questions, counts and percentages included, from a graph adornment", () => {
     const example = instructionsToolset2.split("### Example Interaction #4")[1].split("\n### ")[0];
     expect(example).toContain("create_adornment");
-    expect(example).toMatch(/"Count" or "Percent" adornment to that graph with create_request/);
+    expect(example).toContain("count, or percentage");
+    expect(example).not.toContain("create_request");
+    expect(example).not.toContain("get_codap_api_reference");
+  });
+
+  it("offer count and percent as adornment types", () => {
+    const tool = kToolset2Specs.find((spec) => spec.name === "create_adornment")!;
+    expect(tool.description).toContain('"count"');
+    expect(tool.description).toContain('"percent"');
   });
 
   it("name the graph every adornment goes on", () => {

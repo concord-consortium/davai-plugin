@@ -40,8 +40,9 @@ export const kToolset2Specs: ToolSpec[] = [
     name: "create_adornment",
     description: "Add one or more statistic adornments to a graph and get the computed values. Each entry of " +
       "\"types\" is \"mean\", \"median\", or \"standard deviation\" (univariate numeric plots) or \"lsrl\", " +
-      "the least-squares regression line (scatterplots). \"graph\" is the graph's title, name, or ID, and " +
-      "defaults to the selected graph.",
+      "the least-squares regression line (scatterplots), or \"count\" or \"percent\", the number or percentage " +
+      "of cases in each part of the plot (any graph with an attribute on an axis). \"graph\" is the graph's " +
+      "title, name, or ID, and defaults to the selected graph.",
     schema: objectSchema({ graph: strOrInt, types: strList }, ["types"]),
   },
   {

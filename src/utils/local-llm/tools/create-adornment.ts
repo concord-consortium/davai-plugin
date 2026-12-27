@@ -7,8 +7,10 @@ const ADORNMENT_TYPES: { canonical: string; aliases: string[] }[] = [
   { canonical: "Median", aliases: ["median"] },
   { canonical: "Standard Deviation", aliases: ["standard deviation", "std dev", "stddev", "standard-deviation"] },
   { canonical: "LSRL", aliases: ["lsrl", "least squares line", "least-squares line", "regression line"] },
+  { canonical: "Count", aliases: ["count"] },
+  { canonical: "Percent", aliases: ["percent", "percentage"] },
 ];
-const AVAILABLE_TYPES = "mean, median, standard deviation, lsrl";
+const AVAILABLE_TYPES = "mean, median, standard deviation, lsrl, count, percent";
 
 const normalizeType = (raw: string): string | null => {
   const wanted = raw.toLowerCase().trim().replace(/[\s_-]+/g, " ");
@@ -16,7 +18,23 @@ const normalizeType = (raw: string): string | null => {
   return hit ? hit.canonical : null;
 };
 
-const formatData = (type: string, d: Record<string, number> | undefined): string => {
+const isTally = (type: string): boolean => type === "Count" || type === "Percent";
+
+// Count and percent have a value for every part of the plot, each naming the categories that
+// define it; a plot that is not divided has one value and no categories.
+const formatTallies = (field: "count" | "percent", data: any[]): string => {
+  const parts = data
+    .filter((d) => d?.[field] !== undefined)
+    .map((d) => {
+      const cell = Object.entries(d.categories ?? {}).map(([name, value]) => `${name} ${value}`).join(", ");
+      return cell ? `${d[field]} (${cell})` : `${d[field]}`;
+    });
+  return parts.length ? `${field} ${parts.join(", ")}` : "value not reported";
+};
+
+const formatData = (type: string, data: any[] | undefined): string => {
+  if (isTally(type)) return formatTallies(type === "Count" ? "count" : "percent", data ?? []);
+  const d = data?.[0];
   if (!d) return "value not reported";
   if (type === "Mean") return `mean ${d.mean}`;
   if (type === "Median") return `median ${d.median}`;
@@ -36,10 +54,11 @@ const isUnivariate = (g: any): boolean => hasAxis(g) && !hasBothAxes(g);
 // In a multi-type call the retry hint also names the type, so a model does not resend the whole list.
 const compatibleGraphsMessage = (type: string, graphs: any[], multi: boolean): string => {
   const wantScatterplot = type === "LSRL";
-  const candidates = graphs.filter(wantScatterplot ? hasBothAxes : isUnivariate);
+  const candidates = graphs.filter(wantScatterplot ? hasBothAxes : isTally(type) ? hasAxis : isUnivariate);
   if (candidates.length === 0) return "No compatible graph exists — create one with create_graph.";
   const titles = candidates.map(graphLabel).join(", ");
-  const listing = wantScatterplot ? `Scatterplots: ${titles}.` : `Univariate graphs: ${titles}.`;
+  const kind = wantScatterplot ? "Scatterplots" : isTally(type) ? "Graphs with an attribute" : "Univariate graphs";
+  const listing = `${kind}: ${titles}.`;
   // When exactly one graph qualifies, name it directly as a copy-pasteable retry argument — not
   // just listed information. Omitted when zero (nothing to name) or multiple (naming one would
   // be a guess) compatible graphs exist.
@@ -115,7 +134,10 @@ const addAdornment = async (
     // fall back to values.error for tolerance against older/nested response shapes.
     const reason = res?.error ?? res?.values?.error ?? "it may not apply to this plot type";
     const options = compatibleGraphsMessage(type, ctx.graphs(), multi);
-    return `The ${type} adornment could not be added to "${graphTitle}": ${reason}. Mean/median/standard deviation need a univariate numeric plot; LSRL needs a scatterplot. ${options}`;
+    const needs = isTally(type)
+      ? "Count and percent need a graph with an attribute on an axis."
+      : "Mean/median/standard deviation need a univariate numeric plot; LSRL needs a scatterplot.";
+    return `The ${type} adornment could not be added to "${graphTitle}": ${reason}. ${needs} ${options}`;
   }
-  return `Added ${type} adornment to "${graphTitle}": ${formatData(type, res?.values?.data?.[0])}.`;
+  return `Added ${type} adornment to "${graphTitle}": ${formatData(type, res?.values?.data)}.`;
 };

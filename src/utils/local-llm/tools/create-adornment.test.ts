@@ -242,7 +242,7 @@ describe("several adornments in one call", () => {
     expect(createAdornmentTool.validate({ types: 5 }, ctx)).toEqual({
       ok: false,
       error: '"types" must be a list of adornment types, for example ["mean", "median"]. ' +
-        "Available: mean, median, standard deviation, lsrl.",
+        "Available: mean, median, standard deviation, lsrl, count, percent.",
     });
   });
 
@@ -257,6 +257,69 @@ describe("several adornments in one call", () => {
     expect(createAdornmentTool.validate({ types: ["mean", "mode"] }, ctx)).toMatchObject({ ok: false });
     expect((createAdornmentTool.validate({ types: ["mean", "mode"] }, ctx) as any).error).toContain("\"mode\"");
     expect((createAdornmentTool.validate({ types: [] }, ctx) as any).error)
-      .toBe("Give at least one adornment type. Available: mean, median, standard deviation, lsrl.");
+      .toBe("Give at least one adornment type. Available: mean, median, standard deviation, lsrl, count, percent.");
+  });
+});
+
+describe("count and percent", () => {
+  const habitatGraphs = [
+    { id: 42, title: "Habitats", xAttributeName: "Habitat" },
+    { id: 44, title: "Empty" },
+  ];
+  const habitatCtx = {
+    ...ctx, graphs: () => habitatGraphs, selectedGraphId: () => "42",
+  } as unknown as ILocalToolContext;
+  const run = async (args: Record<string, unknown>, context = habitatCtx) => {
+    const v = createAdornmentTool.validate(args, context);
+    return createAdornmentTool.execute((v as any).resolved, context);
+  };
+
+  it("sends the CODAP type and reports a single count", async () => {
+    send.mockResolvedValue({ success: true, values: { type: "Count", data: [{ count: 27 }] } });
+    expect(await run({ type: "count" })).toBe('Added Count adornment to "Habitats": count 27.');
+    expect(send).toHaveBeenCalledWith({
+      action: "create", resource: "component[42].adornment", values: { type: "Count" },
+    });
+  });
+
+  it("reports the percent of each part of the plot with its category", async () => {
+    send.mockResolvedValue({ success: true, values: { type: "Percent", data: [
+      { percent: "88.89%", categories: { Habitat: "land" } },
+      { percent: "11.11%", categories: { Habitat: "water" } },
+    ] } });
+    expect(await run({ type: "percentage" })).toBe(
+      'Added Percent adornment to "Habitats": percent 88.89% (Habitat land), 11.11% (Habitat water).');
+    expect(send).toHaveBeenCalledWith({
+      action: "create", resource: "component[42].adornment", values: { type: "Percent" },
+    });
+  });
+
+  it("names every category that defines a part, and keeps a count of zero", async () => {
+    send.mockResolvedValue({ success: true, values: { data: [
+      { count: 0, categories: { Habitat: "land", Diet: "meat" } },
+      { count: 3, categories: {} },
+    ] } });
+    expect(await run({ type: "Count" })).toBe(
+      'Added Count adornment to "Habitats": count 0 (Habitat land, Diet meat), 3.');
+  });
+
+  it("says the value was not reported when the response holds none", async () => {
+    send.mockResolvedValue({ success: true, values: { data: [] } });
+    expect(await run({ type: "count" })).toBe('Added Count adornment to "Habitats": value not reported.');
+  });
+
+  it("adds both in one call", async () => {
+    send.mockResolvedValueOnce({ success: true, values: { data: [{ count: 27 }] } })
+        .mockResolvedValueOnce({ success: true, values: { data: [{ percent: "100%" }] } });
+    expect(await run({ types: ["count", "percent"] })).toBe(
+      'Added Count adornment to "Habitats": count 27. Added Percent adornment to "Habitats": percent 100%.');
+  });
+
+  it("offers any graph with an axis when CODAP refuses one", async () => {
+    send.mockResolvedValue({ success: false, error: "not applicable" });
+    expect(await run({ type: "count", graph: "Empty" })).toBe(
+      'The Count adornment could not be added to "Empty": not applicable. Count and percent need a graph ' +
+      "with an attribute on an axis. Graphs with an attribute: Habitats. " +
+      'Call create_adornment again now with "graph": "Habitats".');
   });
 });

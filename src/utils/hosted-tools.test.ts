@@ -54,6 +54,8 @@ it.each([
   ["create_adornment", { types: ["mean", "median", "lsrl"] }, "Adding the mean, median and least-squares line."],
   ["create_adornment", { types: "LSRL" }, "Adding the least-squares line."],
   ["create_adornment", { type: "mean" }, "Adding the mean."],
+  ["create_adornment", { types: ["Count"] }, "Adding the count."],
+  ["create_adornment", { types: ["count", "percent"] }, "Adding the count and percent."],
   ["create_attribute", { name: "BMI" }, "Adding the attribute BMI."],
   ["update_attribute", { attribute: "Mass" }, "Updating the attribute Mass."],
   ["get_stats", {}, "Looking at the data."],
