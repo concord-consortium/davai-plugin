@@ -1,4 +1,4 @@
-import { createAdornmentTool } from "./create-adornment";
+import { adornmentTypeNames, createAdornmentTool } from "./create-adornment";
 import { ILocalToolContext } from "./registry";
 
 const graphs = [{ id: 42, title: "Heights" }];
@@ -238,6 +238,21 @@ describe("several adornments in one call", () => {
       .toMatchObject({ ok: true, resolved: { types: ["Median"] } });
   });
 
+  // Models send the list as JSON text, on its own or as the only entry of a list.
+  it.each([
+    [["[\"mean\"]"], ["Mean"]],
+    [["\"mean\""], ["Mean"]],
+    [["[\"median\", \"standard deviation\"]"], ["Median", "Standard Deviation"]],
+  ])("reads the names out of types %j", (types, resolved) => {
+    expect(createAdornmentTool.validate({ graph: "Heights", types }, ctx))
+      .toMatchObject({ ok: true, resolved: { types: resolved } });
+  });
+
+  it("asks for a type when the JSON text is an empty list", () => {
+    expect((createAdornmentTool.validate({ types: ["[]"] }, ctx) as any).error)
+      .toContain("Give at least one adornment type.");
+  });
+
   it("rejects a types value that is neither a list nor a string", () => {
     expect(createAdornmentTool.validate({ types: 5 }, ctx)).toEqual({
       ok: false,
@@ -321,5 +336,24 @@ describe("count and percent", () => {
       'The Count adornment could not be added to "Empty": not applicable. Count and percent need a graph ' +
       "with an attribute on an axis. Graphs with an attribute: Habitats. " +
       'Call create_adornment again now with "graph": "Habitats".');
+  });
+});
+
+describe("adornmentTypeNames", () => {
+  it.each([
+    [["[\"mean\"]"], ["mean"]],
+    [["\"mean\""], ["mean"]],
+    [["[\"median\", \"standard deviation\"]"], ["median", "standard deviation"]],
+    ["[\"mean\", \"median\"]", ["mean", "median"]],
+    ["mean", ["mean"]],
+    [["mean", "median"], ["mean", "median"]],
+    [["  mean ", "'median'"], ["mean", "median"]],
+    [["[mean"], ["[mean"]],
+  ])("turns %j into %j", (value, names) => {
+    expect(adornmentTypeNames(value)).toEqual(names);
+  });
+
+  it.each([5, null, undefined, { mean: true }])("has no names for %j", (value) => {
+    expect(adornmentTypeNames(value)).toBeNull();
   });
 });

@@ -54,6 +54,10 @@ it.each([
   ["create_adornment", { types: ["mean", "median", "lsrl"] }, "Adding the mean, median and least-squares line."],
   ["create_adornment", { types: "LSRL" }, "Adding the least-squares line."],
   ["create_adornment", { type: "mean" }, "Adding the mean."],
+  ["create_adornment", { graph: "LifeSpan", types: ["[\"mean\"]"] }, "Adding the mean."],
+  ["create_adornment", { graph: "LifeSpan", types: ["\"mean\""] }, "Adding the mean."],
+  ["create_adornment", { graph: "LifeSpan", types: ["[\"median\", \"standard deviation\"]"] },
+    "Adding the median and standard deviation."],
   ["create_adornment", { types: ["Count"] }, "Adding the count."],
   ["create_adornment", { types: ["count", "percent"] }, "Adding the count and percent."],
   ["create_attribute", { name: "BMI" }, "Adding the attribute BMI."],
@@ -70,6 +74,7 @@ it.each([
 ])("announces %s %j", (type, request, text) => expect(announcementFor(type, request)).toBe(text));
 
 it("announces nothing for an error payload or an unknown tool", () => {
+  expect(announcementFor("create_adornment", { types: 5 })).toBeNull();
   expect(announcementFor("create_graph", { status: "error", error: "bad" })).toBeNull();
   expect(announcementFor("no_such_tool", {})).toBeNull();
 });

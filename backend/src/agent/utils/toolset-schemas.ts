@@ -11,11 +11,12 @@ export const kApiReferenceToolName = "get_codap_api_reference";
 
 const str = { type: "string" };
 const int = { type: "integer" };
-// Models give an ID or a one-item list in either form, so both are accepted and tool-utils.ts
-// passes on the form the plugin handles.
+// Models give an ID in either form, so both are accepted and tool-utils.ts passes on the form the
+// plugin handles.
 const strOrInt = { anyOf: [str, int] };
 const intOrStr = { anyOf: [int, str] };
-const strList = { anyOf: [{ type: "array", items: str, minItems: 1 }, str] };
+// A list offers no string alternative: given one, models send the whole list as JSON text.
+const strList = { type: "array", items: str, minItems: 1 };
 
 const objectSchema = (properties: Record<string, object>, required: string[] = []) =>
   ({ type: "object", properties, required, additionalProperties: false });

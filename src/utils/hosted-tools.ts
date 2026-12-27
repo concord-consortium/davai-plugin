@@ -1,4 +1,5 @@
 import { IToolRequestError } from "../types";
+import { adornmentTypeNames } from "./local-llm/tools/create-adornment";
 
 // The backend's focused tool set; a turn that does not ask for it gets the general API tools.
 export const kToolset = 2;
@@ -12,8 +13,8 @@ export const kRegistryToolNames: string[] = [
 
 export const isRegistryTool = (name: string) => kRegistryToolNames.includes(name);
 
-const adornmentName = (type: unknown) => {
-  const name = String(type).toLowerCase();
+const adornmentName = (type: string) => {
+  const name = type.toLowerCase();
   return name === "lsrl" ? "least-squares line" : name;
 };
 
@@ -36,8 +37,10 @@ export const announcementFor = (type: string, request: Record<string, unknown>):
         ? `Creating a graph of ${request.yAttribute} against ${request.xAttribute}.`
         : `Creating a graph of ${request.xAttribute}.`;
     case "update_graph": return "Changing the graph.";
-    case "create_adornment":
-      return `Adding the ${joinNames([request.types ?? request.type].flat().map(adornmentName))}.`;
+    case "create_adornment": {
+      const names = adornmentTypeNames(request.types ?? request.type);
+      return names?.length ? `Adding the ${joinNames(names.map(adornmentName))}.` : null;
+    }
     case "create_attribute": return `Adding the attribute ${request.name}.`;
     case "update_attribute": return `Updating the attribute ${request.attribute}.`;
     case "get_stats":

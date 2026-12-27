@@ -18,6 +18,24 @@ const normalizeType = (raw: string): string | null => {
   return hit ? hit.canonical : null;
 };
 
+const unwrapNames = (raw: unknown): string[] => {
+  if (Array.isArray(raw)) return raw.flatMap(unwrapNames);
+  const text = String(raw).trim();
+  if (/^["[]/.test(text)) {
+    try {
+      return unwrapNames(JSON.parse(text));
+    } catch {
+      // Not JSON after all, so it is read as a plain name.
+    }
+  }
+  return [text.replace(/^(["'])(.*)\1$/, "$2").trim()];
+};
+
+// Models sometimes send a list of adornment types as JSON text, on its own or inside a list.
+// Null means the value is neither a list nor text.
+export const adornmentTypeNames = (value: unknown): string[] | null =>
+  typeof value === "string" || Array.isArray(value) ? unwrapNames(value) : null;
+
 const isTally = (type: string): boolean => type === "Count" || type === "Percent";
 
 // Count and percent have a value for every part of the plot, each naming the categories that
@@ -79,25 +97,22 @@ export const createAdornmentTool: ILocalTool = {
     const graph = resolveGraph(args.graph as string | undefined, ctx.graphs(), ctx.selectedGraphId());
     if (!graph.ok) return { ok: false, error: graph.error };
     // `types` wins over `type` when both are given; a lone string counts as a one-item list.
-    let requested: unknown[];
-    if (args.types === undefined || args.types === null) {
-      requested = [args.type];
-    } else if (typeof args.types === "string") {
-      requested = [args.types];
-    } else if (Array.isArray(args.types)) {
-      if (args.types.length === 0) {
-        return { ok: false, error: `Give at least one adornment type. Available: ${AVAILABLE_TYPES}.` };
-      }
-      requested = args.types;
-    } else {
+    const hasTypes = args.types !== undefined && args.types !== null;
+    const requested = adornmentTypeNames(hasTypes ? args.types : args.type);
+    if (!requested) {
       return {
         ok: false,
-        error: `"types" must be a list of adornment types, for example ["mean", "median"]. Available: ${AVAILABLE_TYPES}.`,
+        error: hasTypes
+          ? `"types" must be a list of adornment types, for example ["mean", "median"]. Available: ${AVAILABLE_TYPES}.`
+          : `Unknown adornment type "${args.type}". Available: ${AVAILABLE_TYPES}.`,
       };
+    }
+    if (requested.length === 0) {
+      return { ok: false, error: `Give at least one adornment type. Available: ${AVAILABLE_TYPES}.` };
     }
     const types: string[] = [];
     for (const raw of requested) {
-      const type = normalizeType(String(raw ?? ""));
+      const type = normalizeType(raw);
       if (!type) {
         return { ok: false, error: `Unknown adornment type "${raw}". Available: ${AVAILABLE_TYPES}.` };
       }

@@ -147,6 +147,21 @@ export const getDatasetSummaryTool = tool(
   }
 );
 
+// Models sometimes send a list of names as JSON text, on its own or inside a list. The plugin does
+// the same in create-adornment.ts, which cannot be imported here.
+const unwrapNames = (raw: unknown): string[] => {
+  if (Array.isArray(raw)) return raw.flatMap(unwrapNames);
+  const text = String(raw).trim();
+  if (/^["[]/.test(text)) {
+    try {
+      return unwrapNames(JSON.parse(text));
+    } catch {
+      // Not JSON after all, so it is read as a plain name.
+    }
+  }
+  return [text.replace(/^(["'])(.*)\1$/, "$2").trim()];
+};
+
 // The plugin does the work of these tools; the server only passes the validated arguments on.
 const makePassThroughTool = ({ name, description, schema }: ToolSpec) => tool(
   async (rawArgs: unknown) => {
@@ -158,7 +173,7 @@ const makePassThroughTool = ({ name, description, schema }: ToolSpec) => tool(
       args.graphID = Number(args.graphID);
     }
     if (typeof args.graph === "number") args.graph = String(args.graph);
-    if (typeof args.types === "string") args.types = [args.types];
+    if (args.types !== undefined) args.types = unwrapNames(args.types);
     return JSON.stringify(args);
   },
   { name, description, schema: schema as any }

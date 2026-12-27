@@ -244,7 +244,11 @@ describe("tool set 2 arguments", () => {
     (await toolCallResponse({ name, id: "t1", args }, toolset)).request;
 
   it.each([
-    ["create_adornment", { types: "mean" }, { types: ["mean"] }],
+    ["create_adornment", { graph: "LifeSpan", types: ["[\"mean\"]"] }, { graph: "LifeSpan", types: ["mean"] }],
+    ["create_adornment", { graph: "LifeSpan", types: ["\"mean\""] }, { graph: "LifeSpan", types: ["mean"] }],
+    ["create_adornment", { graph: "LifeSpan", types: ["[\"median\", \"standard deviation\"]"] },
+      { graph: "LifeSpan", types: ["median", "standard deviation"] }],
+    ["create_adornment", { types: [" mean ", "'median'"] }, { types: ["mean", "median"] }],
     ["create_adornment", { types: ["mean"], graph: 7 }, { types: ["mean"], graph: "7" }],
     ["update_graph", { graph: 7, title: "Mass" }, { graph: "7", title: "Mass" }],
     ["update_graph", { graph: "Height", title: "Mass" }, { graph: "Height", title: "Mass" }],
@@ -263,7 +267,8 @@ describe("tool set 2 arguments", () => {
   });
 
   it.each([
-    ["create_adornment", { types: [] }, "types (array of strings or string, required)"],
+    ["create_adornment", { types: [] }, "types (array of strings, required)"],
+    ["create_adornment", { types: "mean" }, "types (array of strings, required)"],
     ["create_adornment", { type: "mean" }, "graph (string or integer, optional)"],
     ["select_cases", { dataContext: "Mammals", expression: "true", mode: "add" },
       "mode (\"replace\" or \"extend\", optional)"],
@@ -277,8 +282,14 @@ describe("tool set 2 arguments", () => {
     expect(request.error).toContain(text);
   });
 
+  // Offered a string as well, models send the list as JSON text.
+  it("asks for the adornment types only as a list", () => {
+    const { schema } = toolsFor(2).find(t => t.name === "create_adornment") as any;
+    expect(schema.properties.types).toEqual({ type: "array", items: { type: "string" }, minItems: 1 });
+  });
+
   it("still rejects an argument a tool does not have", async () => {
-    expect((await call("create_adornment", { types: "mean", color: "red" })).status).toBe("error");
+    expect((await call("create_adornment", { types: ["mean"], color: "red" })).status).toBe("error");
   });
 
   it("leaves the error of a tool set 1 call as it was", async () => {
