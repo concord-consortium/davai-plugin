@@ -1,3 +1,4 @@
+import { formulaErrorClause } from "./formula-check";
 import { ILocalTool } from "./registry";
 import { extractBacktickRefs, resolveAttribute, resolveCollection, resolveDataContext } from "./resolve";
 
@@ -60,6 +61,11 @@ export const createAttributeTool: ILocalTool = {
       return `Attribute creation failed: ${reason}.`;
     }
     await ctx.refreshDataContexts();
+    if (resolved.formula) {
+      const problem = await formulaErrorClause(String(resolved.dataContextName), String(resolved.collectionName),
+        String(resolved.name), String(resolved.formula));
+      if (problem) return `Created attribute "${resolved.name}" in "${resolved.dataContextName}"${problem}`;
+    }
     // Echo the (canonicalized) formula verbatim so the eval's toolResults trace shows exactly
     // what formula reached CODAP — this is what makes a model silently writing a different
     // formula than asked visible in the trace.

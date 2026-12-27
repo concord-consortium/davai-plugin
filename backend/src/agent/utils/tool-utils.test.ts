@@ -201,6 +201,15 @@ describe("tool sets", () => {
       "get_case_values", "get_codap_api_reference", "get_dataset_summary", "get_graph", "get_stats",
       "group_by", "select_cases", "sonify_graph", "update_attribute", "update_graph"]);
   });
+  it("describes CODAP's formula language where a formula is written", () => {
+    const describeTool = (name: string) => (toolsFor(2).find(t => t.name === name) as any).description;
+    for (const name of ["create_attribute", "update_attribute"]) {
+      for (const text of [/case-sensitive/, /\blog\b/, /\bln\b/, /\bisMissing\b/, /could not evaluate/]) {
+        expect(describeTool(name)).toMatch(text);
+      }
+    }
+    for (const name of ["select_cases", "find_cases"]) expect(describeTool(name)).toContain("create_attribute");
+  });
   it("treats anything but the number 2 as tool set 1", () => {
     expect([undefined, null, "2", 3, 1].map(toToolset)).toEqual([1, 1, 1, 1, 1]);
     expect(toToolset(2)).toBe(2);

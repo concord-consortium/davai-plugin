@@ -195,6 +195,7 @@ Follow these rules for every tool:
 - Use "get_stats", "find_cases", or "get_case_values" for the values you need. Never request all the cases of a dataset.
 - You might need to make multiple tool calls to fulfill a user's request, especially if the request involves complex data manipulations. Plan and execute these calls sequentially.
 - If a tool returns an error or does not return the expected data, read what it says, correct the call, and try again. But limit the number of retries to 3.
+- When "create_attribute" or "update_attribute" says CODAP could not evaluate a formula, correct the formula with "update_attribute" before you use the attribute or tell the user it worked.
 
 #### Workflow for API Requests
 

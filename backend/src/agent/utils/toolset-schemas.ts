@@ -18,6 +18,13 @@ const intOrStr = { anyOf: [int, str] };
 // A list offers no string alternative: given one, models send the whole list as JSON text.
 const strList = { type: "array", items: str, minItems: 1 };
 
+// Models otherwise write formulas from other languages, which CODAP accepts but cannot evaluate.
+const formulaNote = "In a formula, put attribute names in backticks. Function names are case-sensitive: " +
+  "abs, round, sqrt, pow(x, y), log (base 10; there is no log10), ln (natural log), " +
+  "if(condition, valueIfTrue, valueIfFalse), isMissing(x) (there is no isEmpty), count, sum, mean, median, min, " +
+  "max, stdDev, percentile(attribute, p) with p from 0 to 1, concat. The result says so if CODAP could not " +
+  "evaluate the formula.";
+
 const objectSchema = (properties: Record<string, object>, required: string[] = []) =>
   ({ type: "object", properties, required, additionalProperties: false });
 
@@ -48,17 +55,17 @@ export const kToolset2Specs: ToolSpec[] = [
   },
   {
     name: "create_attribute",
-    description: "Create a new attribute in a data context, optionally computed by a CODAP formula (attribute " +
-      "names in backticks). \"collection\" is needed when the data context has more than one collection.",
+    description: "Create a new attribute in a data context, optionally computed by a CODAP formula. " +
+      "\"collection\" is needed when the data context has more than one collection. " + formulaNote,
     schema: objectSchema(
       { dataContext: str, name: str, formula: str, collection: str },
       ["dataContext", "name"]),
   },
   {
     name: "update_attribute",
-    description: "Update an existing attribute: rename it, set its formula (attribute names in backticks), " +
-      "description, or unit, or move it to a new 0-based position within its collection. At least one of " +
-      "newName, formula, description, unit, or position is required.",
+    description: "Update an existing attribute: rename it, set its formula, description, or unit, or move " +
+      "it to a new 0-based position within its collection. At least one of newName, formula, description, unit, " +
+      "or position is required. " + formulaNote,
     schema: objectSchema(
       { dataContext: str, attribute: str, newName: str, formula: str, description: str, unit: str, position: int },
       ["dataContext", "attribute"]),
@@ -72,9 +79,9 @@ export const kToolset2Specs: ToolSpec[] = [
   {
     name: "find_cases",
     description: "Find the top or bottom cases by an attribute, or the cases matching a condition, for questions " +
-      "like \"which mammal is the heaviest?\". \"where\" is a CODAP formula with attribute names in backticks. " +
-      "\"orderBy\" ranks by an attribute; \"direction\" is \"desc\" (highest first, the default) or \"asc\", and " +
-      "\"limit\" is how many ranked cases to report (default 5, at most 12). At least one of where or orderBy " +
+      "like \"which mammal is the heaviest?\". \"where\" is a CODAP formula with attribute names in backticks " +
+      "and the functions listed for create_attribute. \"orderBy\" ranks by an attribute; \"direction\" " +
+      "is \"desc\" (highest first, the default) or \"asc\", and \"limit\" is how many ranked cases to report (default 5, at most 12). At least one of where or orderBy " +
       "is required. \"collection\" defaults to the most nested collection. Reports matching cases by name.",
     schema: objectSchema(
       { dataContext: str, where: str, orderBy: str, direction: str, limit: int, collection: str },
@@ -93,9 +100,9 @@ export const kToolset2Specs: ToolSpec[] = [
   },
   {
     name: "select_cases",
-    description: "Select the cases matching a CODAP formula expression (attribute names in backticks; " +
-      "percentile takes a fraction from 0 to 1). mode \"replace\" (the default) starts a new selection and " +
-      "\"extend\" adds to the current one.",
+    description: "Select the cases matching a CODAP formula expression (attribute names in backticks, " +
+      "with the functions listed for create_attribute; percentile takes a fraction from 0 to 1). " +
+      "mode \"replace\" (the default) starts a new selection and \"extend\" adds to the current one.",
     schema: objectSchema(
       { dataContext: str, expression: str, mode: { type: "string", enum: ["replace", "extend"] } },
       ["dataContext", "expression"]),

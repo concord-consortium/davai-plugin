@@ -181,6 +181,11 @@ describe("tool-set-2 instructions", () => {
     expect(tool.description).toContain('"percent"');
   });
 
+  it("have a formula CODAP could not evaluate corrected before the attribute is used", () => {
+    expect(instructionsToolset2).toMatch(/could not evaluate a formula, correct the formula/);
+    expect(instructions).not.toContain("could not evaluate");
+  });
+
   it("name the graph every adornment goes on", () => {
     expect(instructionsToolset2).toContain('Always pass "graph" to "create_adornment"');
     const example = instructionsToolset2.split("### Example Interaction #4")[1].split("\n### ")[0];

@@ -1,3 +1,5 @@
+jest.mock("../../codap-api-utils", () => ({ getAllCollectionCases: jest.fn() }));
+import { getAllCollectionCases } from "../../codap-api-utils";
 import { createAttributeTool, buildAttributeCreateRequest } from "./create-attribute";
 import { ILocalToolContext } from "./registry";
 
@@ -6,6 +8,9 @@ const dc = {
   collections: [{ name: "Cases", attrs: [{ name: "Speed" }, { name: "Month" }] }],
 };
 const send = jest.fn();
+const readCases = getAllCollectionCases as jest.Mock;
+const casesWith = (name: string, values: unknown[]) =>
+  values.map((value, id) => ({ case: { id, values: { [name]: value } } }));
 const refreshDataContexts = jest.fn().mockResolvedValue(undefined);
 const ctx = {
   dataContexts: () => ({ Mammals: dc }),
@@ -15,6 +20,7 @@ const ctx = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  readCases.mockResolvedValue([]);
   send.mockResolvedValue({ success: true, values: { attrs: [{ name: "mean_speed" }] } });
 });
 
@@ -97,4 +103,43 @@ it("omits the formula clause when no formula was given", async () => {
   const out = await createAttributeTool.execute((v as any).resolved, ctx);
   expect(out).toBe('Created attribute "PlainAttr" in "Mammals".');
   expect(out).not.toContain("computed as");
+});
+
+describe("checking that CODAP could evaluate the formula", () => {
+  const create = async (args: Record<string, unknown>) => {
+    const v = createAttributeTool.validate({ dataContext: "Mammals", ...args }, ctx);
+    return createAttributeTool.execute((v as any).resolved, ctx);
+  };
+  const logSpeed = { name: "LogSpeed", formula: "log10(`Speed`)" };
+  const success = 'Created attribute "LogSpeed" in "Mammals" computed as log10(`Speed`).';
+
+  it("reports an unknown function and how to correct it", async () => {
+    readCases.mockResolvedValue(casesWith("LogSpeed", ["", "❌ Undefined function log10", "❌ Other"]));
+    expect(await create(logSpeed)).toBe(
+      'Created attribute "LogSpeed" in "Mammals", but CODAP could not evaluate its formula log10(`Speed`): ' +
+      "Undefined function log10. Correct the formula with update_attribute. " +
+      "Function names are case-sensitive (if, not If); log is base 10, ln is the natural log, and " +
+      "isMissing tests for a missing value.");
+    expect(readCases).toHaveBeenCalledWith("Mammals", "Cases");
+  });
+
+  it("gives no help with function names for another kind of error", async () => {
+    readCases.mockResolvedValue(casesWith("LogSpeed", ["❌ Syntax error"]));
+    expect(await create(logSpeed)).toMatch(/: Syntax error\. Correct the formula with update_attribute\.$/);
+  });
+
+  it("reports success when the values are ordinary", async () => {
+    readCases.mockResolvedValue(casesWith("LogSpeed", [1.2, "", null, "low"]));
+    expect(await create(logSpeed)).toBe(success);
+  });
+
+  it("reports success when the values cannot be read", async () => {
+    readCases.mockRejectedValue(new Error("timeout"));
+    expect(await create(logSpeed)).toBe(success);
+  });
+
+  it("reads no values for an attribute without a formula", async () => {
+    await create({ name: "Notes" });
+    expect(readCases).not.toHaveBeenCalled();
+  });
 });
