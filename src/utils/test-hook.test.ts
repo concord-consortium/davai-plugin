@@ -1,3 +1,4 @@
+import { kToolset } from "./hosted-tools";
 import { createTestHook, installTestHook } from "./test-hook";
 
 describe("test hook", () => {
@@ -41,6 +42,18 @@ describe("test hook", () => {
       { id: "1", speaker: "DAVAI", timestamp: "t1", plainTextContent: "Overview", messageContent: { content: "#### Overview" } },
     ] as any });
     expect(hook.messages()[0].content).toBe("#### Overview");
+  });
+
+  it("marks the entries that have a kind", () => {
+    const hook = createTestHook({ submit: jest.fn(), isResponding: () => false, sendCodapRequest: jest.fn(), getMessages: () => [
+      { id: "1", speaker: "DAVAI", timestamp: "t1", plainTextContent: "", messageContent: { content: "Looking at the graph.", kind: "announcement" } },
+    ] as any });
+    expect(hook.messages()[0]).toHaveProperty("kind", "announcement");
+  });
+
+  it("says which tool set the plugin asks for", () => {
+    const hook = createTestHook({ submit: jest.fn(), isResponding: () => false, sendCodapRequest: jest.fn(), getMessages: () => [] });
+    expect(hook.toolset).toBe(kToolset);
   });
 
   it("installs on the window and uninstalls", () => {

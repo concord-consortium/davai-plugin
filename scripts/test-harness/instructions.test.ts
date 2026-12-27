@@ -32,8 +32,8 @@ it("gives any other step the behaviour sections and the shared rules", () => {
 });
 
 it("loads the working tree when no commit is given, with a stable hash", async () => {
-  const a = await loadInstructions(null, process.cwd());
-  const b = await loadInstructions(null, process.cwd());
+  const a = await loadInstructions(null, process.cwd(), 1);
+  const b = await loadInstructions(null, process.cwd(), 1);
   expect(a.source).toBe("working tree");
   expect(a.hash).toMatch(/^[0-9a-f]{8}$/);
   expect(a.hash).toBe(b.hash);
@@ -41,11 +41,11 @@ it("loads the working tree when no commit is given, with a stable hash", async (
 });
 
 it("falls back to the working tree for a commit that is not in the repository", async () => {
-  expect((await loadInstructions("0000000", process.cwd())).source).toBe("working tree");
+  expect((await loadInstructions("0000000", process.cwd(), 1)).source).toBe("working tree");
 });
 
 it("loads the files as they were at a commit", async () => {
-  const loaded = await loadInstructions("HEAD", process.cwd());
+  const loaded = await loadInstructions("HEAD", process.cwd(), 1);
   expect(loaded.source).toBe("deployed commit");
 });
 
@@ -76,12 +76,25 @@ describe("a commit in another repository", () => {
   afterAll(() => rmSync(repo, { recursive: true, force: true }));
 
   it("is read rather than the working tree, with empty templates if it has none", async () => {
-    expect(await loadInstructions("HEAD", repo))
+    expect(await loadInstructions("HEAD", repo, 1))
       .toMatchObject({ source: "deployed commit", set: instructionsOnly("committed") });
   });
 
   it("falls back to the working tree when it has no instructions file", async () => {
-    expect(await loadInstructions("HEAD~1", repo))
+    expect(await loadInstructions("HEAD~1", repo, 1))
       .toMatchObject({ source: "working tree", set: { behavior: "edited", templates: { dataset: "T" } } });
+  });
+
+  it("gives each tool set its own behaviour sections and hash", async () => {
+    writeFileSync(file, "export const instructions = `one`;\nexport const instructionsToolset2 = `two`;\n");
+    const first = await loadInstructions(null, repo, 1);
+    const second = await loadInstructions(null, repo, 2);
+    expect(first.set.behavior).toBe("one");
+    expect(second.set.behavior).toBe("two");
+    expect(first.hash).not.toBe(second.hash);
+  });
+
+  it("gives tool set 2 the only instructions of a commit that predates it", async () => {
+    expect((await loadInstructions("HEAD", repo, 2)).set.behavior).toBe("committed");
   });
 });

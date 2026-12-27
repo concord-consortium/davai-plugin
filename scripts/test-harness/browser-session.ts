@@ -151,6 +151,11 @@ async function findPlugin(page: Page, pluginUrl: string, lost: () => string | nu
   throw new Error("The plugin build has no test hook: it predates window.davaiTest or is not in development mode");
 }
 
+/** The tool set the plugin asks the backend for. A build whose hook does not say asks for none, which is 1. */
+export async function readToolset(hook: Pick<JSHandle, "evaluate">): Promise<1 | 2> {
+  return await hook.evaluate((davaiTest: any) => davaiTest.toolset) === 2 ? 2 : 1;
+}
+
 const kLocalProvider = "Local";
 const modelOf = (selected: string | null): { id: string; provider?: string } | null => {
   try {
@@ -223,6 +228,7 @@ function pluginLink(
 
 export interface BrowserSession extends DavaiSession {
   effort: string | null;   // the thinking level DAVAI is running at, or null if it cannot be read
+  toolset: 1 | 2;
 }
 
 export async function openBrowserSession(options: {
@@ -257,9 +263,10 @@ export async function openBrowserSession(options: {
     const link = pluginLink(browser, frame, hook, lost, () => backends);
     await within(kLoadTimeoutMs, link.call("whenIdle"), () => new SessionLostError("DAVAI did not become idle"));
     const effortInUse = await checkSettings(link, model, effort);
+    const toolset = await orLost(readToolset(hook));
 
     const limits = { turnTimeoutMs, idleTimeoutMs: kIdleTimeoutMs, requestTimeoutMs: kRequestTimeoutMs };
-    return { ...createSession(link, limits, backend), effort: effortInUse };
+    return { ...createSession(link, limits, backend), effort: effortInUse, toolset };
   } catch (error) {
     await browser.close().catch(() => undefined);
     throw error;

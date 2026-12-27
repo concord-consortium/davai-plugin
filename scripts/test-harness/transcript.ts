@@ -46,8 +46,10 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     entries.filter(entry => entry.debugEvent === event).map(entry => entry.content);
   const elapsed = (text: string | undefined) => text === undefined ? null : parseElapsed(text);
 
-  // Text that DAVAI writes before a tool call is a message of its own.
-  const messages = entries.filter(entry => entry.speaker === "DAVAI" && entry.content.trim())
+  // Text that DAVAI writes before a tool call is a message of its own. Announcements are the
+  // plugin's words, not the model's.
+  const messages = entries
+    .filter(entry => entry.speaker === "DAVAI" && entry.kind !== "announcement" && entry.content.trim())
     .map(entry => entry.content);
 
   const usages = contents("Token usage").map(content => parseJson(content) ?? {});

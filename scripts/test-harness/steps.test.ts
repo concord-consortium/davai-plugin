@@ -77,7 +77,7 @@ describe("steps", () => {
   it("fixes the stock reply, follow-up limit and checks version", () => {
     expect(kStockReply).toBe("Use your best judgment and go ahead.");
     expect(kMaxFollowups).toBe(3);
-    expect(kChecksVersion).toBe(3);
+    expect(kChecksVersion).toBe(4);
   });
 });
 
@@ -200,6 +200,14 @@ describe("step 5", () => {
     expect(completed(5, { after, turns: [turn({ reply: kTwoHeadings })] })).toBe(false);
     expect(completed(5, { after, turns: [turn({ reply: kTwoHeadings, ...imageOf(6) })] })).toBe(false);
     expect(completed(5, { after, turns: [turn({ reply: kTwoHeadings, ...imageOf(8) })] })).toBe(false);
+  });
+
+  it("passes when the image was fetched with get_graph, and fails for another graph or with no image", () => {
+    const viaGetGraph = (graphID: number, output = kImageOutput) =>
+      turn({ reply: kTwoHeadings, toolCalls: [{ type: "get_graph", request: { graphID }, output }] });
+    expect(completed(5, { after, turns: [viaGetGraph(7)] })).toBe(true);
+    expect(completed(5, { after, turns: [viaGetGraph(6)] })).toBe(false);
+    expect(completed(5, { after, turns: [viaGetGraph(7, "{\"success\":false}")] })).toBe(false);
   });
 
   it("fails with one heading, even if two turns have one each", () => {

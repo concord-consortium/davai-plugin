@@ -4,7 +4,7 @@
 import { CodapState, GraphState } from "./codap-state";
 import { ToolCall, TurnRecord } from "./types";
 
-export const kChecksVersion = 3;
+export const kChecksVersion = 4;
 export const kStockReply = "Use your best judgment and go ahead.";
 export const kMaxFollowups = 3;
 
@@ -78,10 +78,15 @@ const speedCategories = ({ after, first }: StepEvidence) => {
     .map(attribute => attribute.name);
 };
 
+const asksForImageOf = ({ type, request }: ToolCall, graph: GraphState) =>
+  type === "get_graph"
+    ? String(request?.graphID) === String(graph.id)
+    : type === "create_request" && request?.action === "get"
+      && String(request.resource).endsWith(`dataDisplay[${graph.id}]`);
+
 // A request that CODAP refuses is logged too, so the image has to be in what the model was sent back.
 const fetchedImageOf = (turns: TurnRecord[], graph: GraphState) => turns.some(turn => turn.toolCalls.some(
-  ({ type, request, output }) => type === "create_request" && request?.action === "get"
-    && String(request.resource).endsWith(`dataDisplay[${graph.id}]`) && !!output?.includes("\"image_url\"")));
+  call => asksForImageOf(call, graph) && !!call.output?.includes("\"image_url\"")));
 
 // The graph has to be the one the step is about: a description of another graph is not this step's.
 const described = ({ turns }: StepEvidence, graph: GraphState | undefined) =>

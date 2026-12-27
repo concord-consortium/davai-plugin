@@ -46,8 +46,10 @@ const evaluate = (source: string | null): Record<string, string | undefined> => 
   return module.exports;
 };
 
-const readSet = (read: ReadSource): InstructionSet => {
-  const behavior = evaluate(read(kInstructionsFile)).instructions ?? "";
+const readSet = (read: ReadSource, toolset: number): InstructionSet => {
+  const texts = evaluate(read(kInstructionsFile));
+  // A commit without instructions for tool set 2 has a backend that gives every plugin tool set 1.
+  const behavior = (toolset === 2 ? texts.instructionsToolset2 : undefined) ?? texts.instructions ?? "";
   const templates = evaluate(read(kTemplatesFile));
   return {
     behavior,
@@ -69,11 +71,14 @@ const hashOf = ({ behavior, sharedRules, templates }: InstructionSet) => {
 };
 
 /** Loads the instructions as of `commit`, or from the working tree if that commit or its instructions are missing. */
-export async function loadInstructions(commit: string | null, repoRoot: string): Promise<LoadedInstructions> {
+export async function loadInstructions(
+  commit: string | null, repoRoot: string, toolset: number
+): Promise<LoadedInstructions> {
   const deployed = commit !== null && hasInstructions(repoRoot, commit);
-  const set = readSet(deployed
+  const read: ReadSource = deployed
     ? readAtCommit(repoRoot, commit)
-    : file => readFileSync(path.join(repoRoot, file), "utf8"));
+    : file => readFileSync(path.join(repoRoot, file), "utf8");
+  const set = readSet(read, toolset);
   return { set, source: deployed ? "deployed commit" : "working tree", hash: hashOf(set) };
 }
 

@@ -89,22 +89,27 @@ async function main(argv: string[]): Promise<number> {
   const client = createAnthropicClient(readApiKey(kRepoRoot));
   const backend = backendForPlugin(args.plugin);
   const image = await readImageTag(backend);
-  const instructions = await loadInstructions(image?.commit ?? null, kRepoRoot);
+  const load = (toolset: number) => loadInstructions(image?.commit ?? null, kRepoRoot, toolset);
+  const instructionsFor = { 1: await load(1), 2: await load(2) };
   log(`Testing ${args.model} on ${backend}, image ${image?.imageTag ?? "unknown"}`);
 
   const started = new Date();
   let effort = args.effort ?? "default";
   const isLocal = new URL(args.plugin).origin === new URL(kDevServerUrl).origin;
   const stopServer = isLocal ? await ensureDevServer(log) : async () => undefined;
+  // Replaced when a session says which tool set the plugin asks for, before anything is judged.
+  let instructions = instructionsFor[1];
   try {
     const { runs, discarded } = await runAll(args.runs, {
-      client, log, instructions: instructions.set,
+      client, log,
+      get instructions() { return instructions.set; },
       openSession: async () => {
         const session = await openBrowserSession({
           pluginUrl: args.plugin, model: args.model, effort: args.effort, headed: args.headed,
           turnTimeoutMs: kTurnTimeoutMs, backend
         });
         effort = session.effort ?? effort;
+        instructions = instructionsFor[session.toolset];
         return session;
       }
     });
