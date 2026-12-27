@@ -58,10 +58,13 @@ WebSocket endpoint.
   `{type:"result", output}`.
 
 A turn input is `{llmId, threadId, message, dataContexts?, graphs?, effort?, toolset?}`, or
-`{kind:"tool", llmId, threadId, message:{content, tool_call_id}, effort?, toolset?}`. `toolset` selects the
-[tool set](#tool-functions). `threadId` doubles as the
+`{kind:"tool", llmId, threadId, message:{content, tool_call_id}, dataContexts?, graphs?, effort?, toolset?}`.
+`toolset` selects the [tool set](#tool-functions). On a tool turn, `dataContexts` and `graphs` are the state
+after the tool ran. Tool set 2 puts them in the prompt, or keeps the thread's previous values when they are
+missing; tool set 1 ignores them and shows the model empty state. `threadId` doubles as the
 AgentCore `runtimeSessionId`, so it must be at least 33 characters. The output is what the client already
-understands: `{response}`, or a `requires_action` tool-call payload.
+understands: `{response}`, or a `requires_action` tool-call payload. Both also carry `usage`, the tokens of
+every model call the turn input took, when the provider reports it, and `modelCalls`, the number of those calls.
 
 The WebSocket is the one that matters for latency: when a turn returns a `requires_action` tool call, the
 client runs the CODAP operation and sends the result back over the **same socket**, with no second queued
@@ -117,8 +120,9 @@ A turn's `toolset` picks what the model is offered. A missing or unrecognized va
   `sonify_graph` and `create_request` as the fallback.
 
 The tools are assembled in ./src/agent/utils/tool-utils.ts. The client carries them out, except
-`get_codap_api_reference`, which ./src/agent/utils/llm-utils.ts answers within the turn (at most two fetches
-and four model calls per turn).
+`get_codap_api_reference`, which ./src/agent/utils/llm-utils.ts answers itself. A reference already in the
+conversation is not sent again. The limits apply to each frame the backend handles, that is, between one
+client tool result and the next: at most two copies of the reference and four model calls.
 
 To add a focused tool, add its schema to toolset-schemas.ts (a file that must stay free of imports, since
 the client's tests load it), a tool to the client's registry in `src/utils/local-llm/tools/`, its name to
