@@ -4,7 +4,7 @@
 // Runs the turn loop, the tool-repair self-heal and streaming accumulation, and
 // builds the response the client expects.
 
-import { HumanMessage, ToolMessage } from "@langchain/core/messages";
+import { HumanMessage, ToolMessage, type UsageMetadata } from "@langchain/core/messages";
 import { getLangApp } from "./agent/utils/llm-utils.js";
 import {
   buildToolRepairMessages,
@@ -33,6 +33,24 @@ export const buildResponse = async (message: any, toolset: Toolset = 1) => {
     : { response: messageTextToString(message.content) };
   return usage ? { ...base, usage } : base;
 };
+
+const addCounts = (total: Record<string, any>, counts: Record<string, any>) => {
+  for (const [key, value] of Object.entries(counts)) {
+    if (typeof value === "number") total[key] = (total[key] ?? 0) + value;
+    else if (value && typeof value === "object") total[key] = addCounts(total[key] ?? {}, value);
+  }
+  return total;
+};
+
+// A turn can take several model calls, and the client prices a turn from one usage record.
+export const sumUsage = (messages: any[]): UsageMetadata | undefined => {
+  const usages = messages.map((message) => message?.usage_metadata).filter(Boolean);
+  return usages.length ? usages.reduce(addCounts, {}) as UsageMetadata : undefined;
+};
+
+// The separator between the text of one model call and the next, so what is streamed
+// stays a prefix of the finished reply.
+const kReplySeparator = "\n\n";
 
 export interface RunTurnOpts {
   signal?: AbortSignal;
@@ -111,7 +129,8 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
   // graph state, whose last message preserves tool_calls/content-block structure.
   let accumulated = "";
   let lastEmitted = 0;
-  let finalMessage: any;
+  let textMessageId: string | undefined;
+  let finalMessages: any[] = [];
 
   try {
     const stream = (await app.stream(
@@ -121,8 +140,13 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
     for await (const [mode, payload] of stream) {
       if (signal.aborted) break;
       if (mode === "messages") {
-        const chunkText = messageTextToString((payload as any)[0]?.content);
+        const chunk = (payload as any)[0];
+        // Tool results the model node produces arrive here too, and are not reply text.
+        const chunkText = chunk?.getType?.() === "tool" ? "" : messageTextToString(chunk?.content);
         if (chunkText) {
+          // Each model call's chunks share an id of their own.
+          if (accumulated && chunk.id !== textMessageId) accumulated += kReplySeparator;
+          textMessageId = chunk.id;
           accumulated += chunkText;
           if (onToken && shouldFlush(accumulated, lastEmitted)) {
             onToken(messageTextToString(accumulated));
@@ -131,7 +155,7 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
         }
       } else if (mode === "values") {
         const msgs = (payload as any)?.messages;
-        if (Array.isArray(msgs) && msgs.length) finalMessage = msgs[msgs.length - 1];
+        if (Array.isArray(msgs) && msgs.length) finalMessages = msgs;
       }
     }
   } catch (streamError) {
@@ -150,8 +174,19 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
     return { status: "cancelled" };
   }
 
-  const built = finalMessage
+  const finalMessage = finalMessages[finalMessages.length - 1];
+  let built: Record<string, unknown> = finalMessage
     ? await buildResponse(finalMessage, toolset)
     : { response: messageTextToString(accumulated) };
-  return withAccumulatedResponse(built, messageTextToString(accumulated));
+  let replyText = messageTextToString(accumulated);
+
+  const turnMessages = finalMessages.slice(priorMessages.length + messages.length);
+  const usage = sumUsage(turnMessages);
+  if (usage) built = { ...built, usage };
+  const replies = turnMessages.filter((message) => message.getType?.() === "ai");
+  if (replies.length > 1) {
+    replyText = replies.map((reply) => messageTextToString(reply.content)).filter(Boolean).join(kReplySeparator);
+    if (typeof built.response === "string") built = { ...built, response: replyText };
+  }
+  return withAccumulatedResponse(built, replyText);
 }

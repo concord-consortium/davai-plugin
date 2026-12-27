@@ -5,12 +5,19 @@ import { ChatOpenAI } from "@langchain/openai";
 import { START, END, StateGraph, Annotation } from "@langchain/langgraph";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
-import { BaseMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, BaseMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
 import { MemorySaver } from "@langchain/langgraph";
 import { instructions, instructionsToolset2 } from "../text/instructions.js";
 import { descriptionGuidance } from "../text/description-templates.js";
 import { codapApiDoc } from "../text/codap-api-documentation.js";
-import { extractToolCalls, toolCallResponse, toolsFor, type Toolset } from "./tool-utils.js";
+import {
+  extractToolCalls,
+  toolCallResponse,
+  toolsFor,
+  TOOL_NOT_COMPLETED_ERROR,
+  type Toolset,
+} from "./tool-utils.js";
+import { kApiReferenceToolName } from "./toolset-schemas.js";
 import { trimHistory } from "./utils.js";
 import { getAnthropicKey, getGoogleKey, getOpenAIKey } from "./env-utils.js";
 
@@ -171,17 +178,51 @@ export const getOrCreateModelInstance = async (
   return llmInstances[cacheKey];
 };
 
-const callModel = async (state: any, modelConfig: any) => {
+export const kMaxReferenceFetchesPerTurn = 2;
+// Room for every fetch, one refusal, and one more chance to act on it.
+const kMaxModelCallsPerTurn = kMaxReferenceFetchesPerTurn + 2;
+const kReferenceAlreadyGiven = "The API reference is already in this conversation.";
+export const kReferenceLoopReply =
+  "I couldn't work out how to do that in CODAP. Please try asking another way.";
+
+// Every call in the reply needs a result, or the provider rejects the next request.
+const answerReferenceCalls = (reply: BaseMessage, referenceContent: string) =>
+  extractToolCalls(reply).map((toolCall) => new ToolMessage({
+    name: toolCall.name,
+    tool_call_id: toolCall.id,
+    content: toolCall.name === kApiReferenceToolName
+      ? referenceContent
+      : JSON.stringify({ status: "error", error: TOOL_NOT_COMPLETED_ERROR }),
+  }));
+
+// The API reference is text this server already holds, so a request for it is answered
+// here and the model is asked again, rather than sending the call to the plugin. The
+// number of model calls is bounded so a model that keeps asking cannot run up cost.
+export const callModel = async (state: any, modelConfig: any) => {
   const { llmId, effort, toolset } = modelConfig.configurable;
   const llm = await getOrCreateModelInstance(llmId, effort, toolset);
-
-  const trimmedMessages = await trimHistory(state.messages);
 
   const { provider } = JSON.parse(llmId);
   const systemMessage = buildSystemMessage(provider, state.dataContexts, state.graphs, toolset);
 
-  const response = await llm.invoke([systemMessage, ...trimmedMessages]);
-  return { messages: response };
+  const added: BaseMessage[] = [];
+  for (let modelCalls = 1; ; modelCalls++) {
+    const trimmedMessages = await trimHistory(state.messages.concat(added));
+    const reply = await llm.invoke([systemMessage, ...trimmedMessages]);
+    added.push(reply);
+
+    if (toolset !== 2 || extractToolCalls(reply)[0]?.name !== kApiReferenceToolName) break;
+
+    added.push(...answerReferenceCalls(
+      reply, modelCalls <= kMaxReferenceFetchesPerTurn ? codapApiDoc : kReferenceAlreadyGiven
+    ));
+    if (modelCalls === kMaxModelCallsPerTurn) {
+      added.push(new AIMessage(kReferenceLoopReply));
+      break;
+    }
+  }
+
+  return { messages: added };
 };
 
 export const buildResponse = async (message: BaseMessage) => {

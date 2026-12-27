@@ -5,7 +5,8 @@ jest.mock("./agent/utils/llm-utils", () => ({
 }));
 
 import { getLangApp } from "./agent/utils/llm-utils";
-import { buildResponse, runTurn } from "./runner";
+import { AIMessage, AIMessageChunk, HumanMessage, ToolMessage } from "@langchain/core/messages";
+import { buildResponse, runTurn, sumUsage } from "./runner";
 
 describe("buildResponse usage passthrough", () => {
   it("attaches usage_metadata to plain responses", async () => {
@@ -74,5 +75,88 @@ describe("runTurn tool set", () => {
     });
     expect(out.type).toBe("create_graph");
     expect(out.request).toEqual({ dataContext: "Mammals", xAttribute: "Mass" });
+  });
+});
+
+describe("runTurn over several model calls", () => {
+  const useStream = (prior: any[], events: [string, any][]) => {
+    (getLangApp as jest.Mock).mockResolvedValue({
+      getState: jest.fn(async () => ({ values: { messages: prior } })),
+      stream: jest.fn(async () => (async function* () { yield* events; })()),
+    });
+  };
+  const turn = { llmId: "{}", threadId: "t1", message: "hi", toolset: 2 };
+  const usage = (input: number, output: number) =>
+    ({ input_tokens: input, output_tokens: output, total_tokens: input + output });
+  const chunk = (id: string, content: string): [string, any] => ["messages", [new AIMessageChunk({ id, content }), {}]];
+  const referenceReply = (content: string) => new AIMessage({
+    content,
+    tool_calls: [{ id: "r1", name: "get_codap_api_reference", args: {} }],
+    usage_metadata: usage(10, 2),
+  });
+  // LangGraph reports a node's tool results on the "messages" stream as well as model text.
+  const toolResult = new ToolMessage({ content: "API DOCUMENTATION", tool_call_id: "r1" });
+  const events = (first: string, last: AIMessage): [string, any][] => [
+    ...(first ? [chunk("a", first)] : []),
+    ["messages", [toolResult, {}]],
+    chunk("b", "Done"),
+    chunk("b", "."),
+    ["values", { messages: [new HumanMessage("hi"), referenceReply(first), toolResult, last] }],
+  ];
+
+  it("streams and returns the text of every model call in the turn as one reply", async () => {
+    useStream([], events("Let me check.", new AIMessage("Done.")));
+    const tokens: string[] = [];
+    const out = await runTurn(turn, { onToken: text => tokens.push(text) });
+
+    expect(out.response).toBe("Let me check.\n\nDone.");
+    expect(tokens[tokens.length - 1]).toBe(out.response);
+    expect(tokens.every(text => out.response.startsWith(text))).toBe(true);
+    expect(out.status).toBeUndefined();
+  });
+
+  it("adds no blank line for a model call that wrote nothing", async () => {
+    useStream([], events("", new AIMessage("Done.")));
+    const tokens: string[] = [];
+    const out = await runTurn(turn, { onToken: text => tokens.push(text) });
+
+    expect(out.response).toBe("Done.");
+    expect(tokens.every(text => out.response.startsWith(text))).toBe(true);
+  });
+
+  it("attaches the whole turn's text to a tool call", async () => {
+    const last = new AIMessage({
+      content: "Done.",
+      tool_calls: [{ id: "c1", name: "create_request", args: { action: "get", resource: "x" } }],
+    });
+    useStream([], events("Let me check.", last));
+    const out = await runTurn(turn);
+
+    expect(out.status).toBe("requires_action");
+    expect(out.response).toBe("Let me check.\n\nDone.");
+  });
+
+  it("reports the usage of this turn's model calls only", async () => {
+    const earlier = [new HumanMessage("earlier"), new AIMessage({ content: "ok", usage_metadata: usage(1000, 100) })];
+    useStream(earlier, [["values", { messages: [
+      ...earlier,
+      new HumanMessage("hi"),
+      referenceReply(""),
+      toolResult,
+      new AIMessage({ content: "Done.", usage_metadata: usage(30, 5) }),
+    ] }]]);
+    const out = await runTurn(turn);
+
+    expect(out.usage).toEqual(usage(40, 7));
+    expect(out.response).toBe("Done.");
+  });
+
+  it("adds up token usage over every model call in the turn", () => {
+    expect(sumUsage([
+      { usage_metadata: { input_tokens: 10, output_tokens: 2, total_tokens: 12, input_token_details: { cache_read: 4 } } },
+      { content: "tool result" },
+      { usage_metadata: { input_tokens: 30, output_tokens: 5, total_tokens: 35, input_token_details: { cache_read: 6 } } },
+    ])).toEqual({ input_tokens: 40, output_tokens: 7, total_tokens: 47, input_token_details: { cache_read: 10 } });
+    expect(sumUsage([{ content: "x" }])).toBeUndefined();
   });
 });

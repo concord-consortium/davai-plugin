@@ -52,7 +52,16 @@ jest.mock("zod", () => ({
 import { ChatOpenAI } from "@langchain/openai";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
-import { buildSystemMessage, createModelInstance, getOrCreateModelInstance } from "./llm-utils";
+import { AIMessage, HumanMessage } from "@langchain/core/messages";
+import {
+  buildSystemMessage,
+  callModel,
+  createModelInstance,
+  getOrCreateModelInstance,
+  kReferenceLoopReply,
+} from "./llm-utils";
+import { codapApiDoc } from "../text/codap-api-documentation";
+import { kApiReferenceToolName } from "./toolset-schemas";
 import { descriptionGuidance } from "../text/description-templates";
 import { instructions, instructionsToolset2 } from "../text/instructions";
 import { toolsFor } from "./tool-utils";
@@ -418,5 +427,81 @@ describe("getOrCreateModelInstance", () => {
     expect(second.bound).toBe(toolsFor(2));
     expect(await getOrCreateModelInstance(llmId, "low", 1)).toBe(first);
     expect(await getOrCreateModelInstance(llmId, "low", 2)).toBe(second);
+  });
+});
+
+describe("callModel and the API reference tool", () => {
+  const kAlreadyText = "The API reference is already in this conversation.";
+  const call = (name: string, id: string) => new AIMessage({ content: "", tool_calls: [{ id, name, args: {} }] });
+  const reference = (id: string) => call(kApiReferenceToolName, id);
+  const stateWith = (text: string) => ({ messages: [new HumanMessage(text)] });
+
+  // Model instances are cached by llmId, so each fake model needs an id of its own.
+  let models = 0;
+  const useModel = (reply: (callNumber: number) => AIMessage) => {
+    let calls = 0;
+    const invoke = jest.fn(async (_input: any[]) => reply(calls++));
+    (ChatOpenAI as unknown as jest.Mock).mockImplementationOnce(() => ({ bindTools: () => ({ invoke }) }));
+    const llmId = JSON.stringify({ id: `gpt-4-reference-${++models}`, provider: "OpenAI" });
+    const config = (toolset: number) => ({ configurable: { llmId, toolset } });
+    return { invoke, config };
+  };
+  const script = (...replies: AIMessage[]) => useModel((n) => replies[n]);
+  const toolTexts = (messages: any[]) => messages.filter((m) => m.getType() === "tool").map((m) => m.content);
+
+  it("answers the reference tool itself and asks the model again", async () => {
+    const { invoke, config } = script(reference("r1"), call("create_request", "c1"));
+    const { messages } = await callModel(stateWith("delete the graph"), config(2));
+
+    expect(messages.map((m: any) => m.getType())).toEqual(["ai", "tool", "ai"]);
+    expect((messages[1] as any).tool_call_id).toBe("r1");
+    expect(messages[1].content).toBe(codapApiDoc);
+    expect((messages[2] as any).tool_calls[0].name).toBe("create_request");
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.calls[1][0].map((m: any) => m.getType())).toEqual(["system", "human", "ai", "tool"]);
+  });
+
+  it("stops handing out the reference after two fetches in a turn", async () => {
+    const { config } = script(reference("r1"), reference("r2"), reference("r3"), new AIMessage("done"));
+    const { messages } = await callModel(stateWith("x"), config(2));
+
+    expect(toolTexts(messages)).toEqual([codapApiDoc, codapApiDoc, kAlreadyText]);
+    expect(messages[messages.length - 1].content).toBe("done");
+  });
+
+  it("gives up after four model calls when the model only ever asks for the reference", async () => {
+    const { invoke, config } = useModel((n) => reference(`r${n}`));
+    const { messages } = await callModel(stateWith("x"), config(2));
+
+    expect(invoke).toHaveBeenCalledTimes(4);
+    const last: any = messages[messages.length - 1];
+    expect(last.getType()).toBe("ai");
+    expect(last.tool_calls ?? []).toEqual([]);
+    expect(last.content).toBe(kReferenceLoopReply);
+    const asked = messages.filter((m: any) => m.getType() === "ai").flatMap((m: any) => m.tool_calls ?? []);
+    const answered = messages.filter((m: any) => m.getType() === "tool").map((m: any) => m.tool_call_id);
+    expect(answered).toEqual(asked.map((c: any) => c.id));
+  });
+
+  it("answers any other call that came with the reference call, so none is left open", async () => {
+    const both = new AIMessage({
+      content: "",
+      tool_calls: [
+        { id: "r1", name: kApiReferenceToolName, args: {} },
+        { id: "c1", name: "create_request", args: {} },
+      ],
+    });
+    const { config } = script(both, new AIMessage("done"));
+    const { messages } = await callModel(stateWith("x"), config(2));
+
+    expect(messages.map((m: any) => m.tool_call_id).filter(Boolean)).toEqual(["r1", "c1"]);
+  });
+
+  it("does not answer the reference tool under tool set 1", async () => {
+    const { invoke, config } = script(reference("r1"));
+    const { messages } = await callModel(stateWith("x"), config(1));
+
+    expect(messages).toHaveLength(1);
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
