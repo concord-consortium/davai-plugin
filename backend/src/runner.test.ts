@@ -317,12 +317,18 @@ describe("runTurn on the real graph", () => {
       expect(prompt).toBe(stateText({ Mammals: { name: "Mammals" } }, [{ id: 7 }]));
     });
 
-    it.each([1, undefined])("is empty when the tool set is %p, whatever the frame carries", async (toolset) => {
+    it.each([1, undefined])("is what the frame carries when the tool set is %p", async (toolset) => {
       const prompt = await promptAfterToolResult(`state-3-${toolset}`, toolset, {
-        dataContexts: { Mammals: {} }, graphs: [{ id: 8 }],
+        dataContexts: { Mammals: { name: "Mammals", changed: true } }, graphs: [{ id: 8 }],
       });
-      expect(prompt).toBe(stateText({}, []));
+      expect(prompt).toBe(stateText({ Mammals: { name: "Mammals", changed: true } }, [{ id: 8 }]));
     });
+
+    it.each([1, undefined])("is kept from the earlier turn when the frame carries none and the tool set is %p",
+      async (toolset) => {
+        const prompt = await promptAfterToolResult(`state-4-${toolset}`, toolset);
+        expect(prompt).toBe(stateText({ Mammals: { name: "Mammals" } }, [{ id: 7 }]));
+      });
   });
 
   it("counts the model calls made in a turn", async () => {

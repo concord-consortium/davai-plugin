@@ -60,8 +60,8 @@ WebSocket endpoint.
 A turn input is `{llmId, threadId, message, dataContexts?, graphs?, effort?, toolset?}`, or
 `{kind:"tool", llmId, threadId, message:{content, tool_call_id}, dataContexts?, graphs?, effort?, toolset?}`.
 `toolset` selects the [tool set](#tool-functions). On a tool turn, `dataContexts` and `graphs` are the state
-after the tool ran. Tool set 2 puts them in the prompt, or keeps the thread's previous values when they are
-missing; tool set 1 ignores them and shows the model empty state. `threadId` doubles as the
+after the tool ran. They go in the prompt; when they are missing, the thread's previous values are kept.
+`threadId` doubles as the
 AgentCore `runtimeSessionId`, so it must be at least 33 characters. The output is what the client already
 understands: `{response}`, or a `requires_action` tool-call payload. Both also carry `usage`, the tokens of
 every model call the turn input took, when the provider reports it, and `modelCalls`, the number of those calls.

@@ -101,10 +101,10 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
 
   const answeringToolCallId = input.kind === "tool" ? input.message.tool_call_id : undefined;
   const messages: any[] = [...buildToolRepairMessages(priorMessages, answeringToolCallId)];
-  // An undefined value keeps what the thread already holds. Tool set 1 is sent empty state
-  // after a tool result, and that must not change while released plugins use it.
-  let dataContexts: any = toolset === 2 ? input.dataContexts : {};
-  let graphs: any = toolset === 2 ? input.graphs : [];
+  // An undefined value keeps what the thread already holds, so a tool frame without state does
+  // not blank what the model sees.
+  let dataContexts: any = input.dataContexts;
+  let graphs: any = input.graphs;
 
   if (input.kind === "tool") {
     let toolMessageContent: string;
