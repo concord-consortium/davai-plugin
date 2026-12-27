@@ -60,11 +60,19 @@ The backend is deployed manually with the scripts in `infra/` — CI never deplo
 Each chat thread holds one **WebSocket** to the backend. Driven from `assistant-model.ts`:
 1. `ensureTransport()` creates a `WsTransport` (`src/utils/ws-transport.ts`). To connect, `src/utils/agentcore-auth.ts` gets anonymous Cognito credentials and presigns a URL for the AgentCore runtime chosen by `src/utils/agentcore-config.ts`. The thread ID is the AgentCore session ID, which pins the thread to one microVM.
 2. The client sends a turn as one frame. The backend (`backend/src/ws.ts` → `backend/src/runner.ts`) runs the LangGraph agent and streams `{type:"token"}` frames, then a `{type:"result"}` frame.
-3. When the result is a tool call (`requires_action`), the client runs the CODAP operation and sends the result back on the same socket, and the turn continues.
+3. When the result is a tool call (`requires_action`), the client runs the CODAP operation and sends the result back on the same socket, and the turn continues. While the tool runs, the plugin shows and speaks a short status message (`announcementFor` in `src/utils/hosted-tools.ts`), unless the model wrote text of its own before the call. These messages are not part of the model's history.
 4. Cancel is a frame on the socket; the client also marks the turn dead so a late result is discarded.
 5. Conversation state lives in the microVM's memory. After a microVM idles out, the client replays its transcript on reconnect.
 
 Tests mock `WsTransport` (see `assistant-model.test.ts`), so no test opens a socket.
+
+### Tool sets
+The backend has two tool sets for hosted models. The plugin asks for one with `toolset` on every turn frame (`kToolset` in `src/utils/hosted-tools.ts`, currently 2); a missing or unrecognized value means tool set 1. The tool set decides the tools (`backend/src/agent/utils/tool-utils.ts`), the stable system prompt (`llm-utils.ts`) and the instructions (`instructions` or `instructionsToolset2` in `backend/src/agent/text/instructions.ts`).
+
+- **Tool set 1:** `create_request`, `sonify_graph` and `get_dataset_summary`, with the CODAP API documentation in the system prompt. Released plugins use it, so while they do it must stay byte for byte unchanged (a test in `llm-utils.test.ts` pins hashes of its instructions and prompt).
+- **Tool set 2:** focused tools, which the plugin runs through the registry in `src/utils/local-llm/tools/` (shared with the local model), plus `get_graph` (a graph's image and data), `get_dataset_summary`, `sonify_graph` and `create_request` as the fallback. The API documentation is not in the prompt: the model fetches it with `get_codap_api_reference`, which the backend answers itself within the turn (at most two fetches and four model calls per turn).
+
+Adding a focused tool takes a schema in `backend/src/agent/utils/toolset-schemas.ts`, a registry tool (registering it in `tools/index.ts` also adds it to the local model's prompt), its name in `kRegistryToolNames` and a line in `announcementFor`. `src/utils/hosted-tools.test.ts` fails if the backend's schemas and the plugin's tools drift apart.
 
 The **LLM provider abstraction lives in the backend**, in `backend/src/agent/utils/llm-utils.ts`: `createModelInstance()` switches on `provider` to build a `ChatOpenAI` / `ChatGoogleGenerativeAI` / Anthropic model, and `getLangApp()` wraps it in a LangGraph app.
 

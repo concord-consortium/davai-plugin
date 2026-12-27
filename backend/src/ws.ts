@@ -14,7 +14,8 @@
 //   A turn's frames also carry its turnId, when the turn was sent with one.
 // Client -> server frames:
 //   a TurnInput ({ llmId, threadId, message, ... } or { kind: "tool", ... }),
-//     optionally with a numeric turnId
+//     optionally with a numeric turnId and with toolset, the tool set the client can
+//     carry out (missing or unrecognized means 1)
 //   { type: "cancel" }                  abort the in-flight turn on this socket
 
 import { WebSocketServer } from "ws";

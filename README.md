@@ -50,6 +50,8 @@ If you need to point CODAP at a plugin URL that isn't covered by the proxy, you 
 
 All LLM calls go through the backend in [`/backend`](backend), a container running on AWS Bedrock AgentCore; the client never calls an LLM provider directly. The client connects to it over a WebSocket, as an anonymous user of a Cognito identity pool that may only invoke that backend. There are two manually deployed stacks, **staging** (QA account) and **production** (main account). See [infra/README.md](infra/README.md) for how they are deployed.
 
+The plugin names the tool set it can carry out on every turn, and the backend offers the model the matching tools and instructions; a plugin that names none gets the original set. See [backend/README.md](backend/README.md#tool-functions).
+
 ### How the client picks a backend
 
 The backend a build talks to is fixed when it is built, from where the build will be deployed (`DEPLOY_PATH`; see [`src/utils/agentcore-config.ts`](src/utils/agentcore-config.ts)):
@@ -106,7 +108,7 @@ By default it runs the plugin from your local checkout (starting `npm start` if 
 
 The harness stops after the first message if the plugin turns out to be talking to another backend than this table says, as a dev server that was already running with `WS_SERVER_URL` set would.
 
-It needs `ANTHROPIC_API_KEY` in `backend/.env`, and a current AWS sign-in for that profile to record which backend version it tested. Without the sign-in, the judge grades against the instructions in your working tree.
+It needs `ANTHROPIC_API_KEY` in `backend/.env`, and a current AWS sign-in for that profile to record which backend version it tested. Without the sign-in, the judge grades against the instructions in your working tree. Either way it uses the instructions for the tool set the plugin build asks for.
 
 Results go to `test-harness-results/` (gitignored). The local `davai-test-harness` Claude Code skill can add them to the shared results sheet.
 

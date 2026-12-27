@@ -57,8 +57,9 @@ WebSocket endpoint.
 - **`/ws`** — one turn per inbound frame, streaming `{type:"token"}` frames and ending with
   `{type:"result", output}`.
 
-A turn input is `{llmId, threadId, message, dataContexts?, graphs?, effort?}`, or
-`{kind:"tool", llmId, threadId, message:{content, tool_call_id}, effort?}`. `threadId` doubles as the
+A turn input is `{llmId, threadId, message, dataContexts?, graphs?, effort?, toolset?}`, or
+`{kind:"tool", llmId, threadId, message:{content, tool_call_id}, effort?, toolset?}`. `toolset` selects the
+[tool set](#tool-functions). `threadId` doubles as the
 AgentCore `runtimeSessionId`, so it must be at least 33 characters. The output is what the client already
 understands: `{response}`, or a `requires_action` tool-call payload.
 
@@ -94,9 +95,10 @@ authorized by AgentCore itself (SigV4 or OAuth inbound auth), so this token is a
 
 ## LLM Instructions
 
-The instructions text for the LLM prompt is in ./src/agent/text/instructions.ts. The system prompt built
-in ./src/agent/utils/llm-utils.ts combines it with the CODAP API documentation in
-./src/agent/text/codap-api-documentation.ts.
+The instructions text for the LLM prompt is in ./src/agent/text/instructions.ts: `instructions` for tool set 1
+and `instructionsToolset2` for tool set 2. The system prompt is built in ./src/agent/utils/llm-utils.ts. For
+tool set 1 it includes the CODAP API documentation in ./src/agent/text/codap-api-documentation.ts; for tool
+set 2 the model fetches that documentation with a tool.
 
 ## LLM Providers
 
@@ -107,11 +109,17 @@ for Google and OpenAI. Add an environment variable for the provider's API key, a
 
 ## Tool Functions
 
-Tool functions are defined in ./src/agent/utils/tool-utils.ts. There are currently two:
+A turn's `toolset` picks what the model is offered. A missing or unrecognized value means tool set 1.
 
-- createRequestTool - Used for making CODAP API requests
-- sonifyGraphTool - Used for selecting a graph for sonification
+- **Tool set 1:** `create_request` (CODAP API requests), `sonify_graph` and `get_dataset_summary`. Released
+  plugins use it, so while they do, its tools, instructions and system prompt must not change.
+- **Tool set 2:** the focused tools in ./src/agent/utils/toolset-schemas.ts, plus `get_dataset_summary`,
+  `sonify_graph` and `create_request` as the fallback.
 
-To add a new tool function, define it in tool-utils.ts and add it to the `tools` array in the same file.
-You will also need to update the `processToolCall` action in the client app's `AssistantModel` to handle
-the tool call.
+The tools are assembled in ./src/agent/utils/tool-utils.ts. The client carries them out, except
+`get_codap_api_reference`, which ./src/agent/utils/llm-utils.ts answers within the turn (at most two fetches
+and four model calls per turn).
+
+To add a focused tool, add its schema to toolset-schemas.ts (a file that must stay free of imports, since
+the client's tests load it), a tool to the client's registry in `src/utils/local-llm/tools/`, its name to
+`kRegistryToolNames` and a line to `announcementFor` in the client's `src/utils/hosted-tools.ts`.
