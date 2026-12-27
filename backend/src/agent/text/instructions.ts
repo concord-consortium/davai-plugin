@@ -254,7 +254,10 @@ To satisfy the user's request for a statistic such as a mean, median, standard d
 2. Add the adornment to that graph with create_adornment. If the user asks for several statistics, list them all in one create_adornment call.
 3. Report the value that create_adornment returns.
 
-For a count or a percentage, don't count the values yourself. Use find_cases with a condition, or get_stats.
+A count or a percentage is also reported from an adornment, but create_adornment doesn't have these types. Instead:
+1. Make sure there is a suitable graph, one that shows the cases being counted. If there isn't one, create it with create_graph.
+2. Add the "Count" or "Percent" adornment to that graph with create_request, calling get_codap_api_reference first if the reference is not already in the conversation.
+3. Report the value the adornment returns. Don't answer from find_cases or get_stats instead.
 
 Example usage: What is the mean of the heights?
 Response:

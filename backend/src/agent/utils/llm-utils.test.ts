@@ -151,6 +151,13 @@ describe("tool-set-2 instructions", () => {
     expect(instructionsToolset2).not.toContain("via this system prompt");
   });
 
+  it("answer statistic questions, counts and percentages included, from a graph adornment", () => {
+    expect(instructionsToolset2).not.toContain("Use find_cases with a condition, or get_stats");
+    const example = instructionsToolset2.split("### Example Interaction #4")[1].split("\n### ")[0];
+    expect(example).toContain("create_adornment");
+    expect(example).toMatch(/"Count" or "Percent" adornment to that graph with create_request/);
+  });
+
   it("share every section outside tool use with tool set 1", () => {
     const section = (text: string, heading: string) => text.split(heading)[1]?.split("\n### ")[0];
     for (const heading of ["### Role Description", "#### Formatting for Screen Readers", "### CODAP Data Entities"]) {
