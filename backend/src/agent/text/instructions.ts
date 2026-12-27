@@ -183,14 +183,15 @@ Choose the tool by what you need to do:
 - Get the values of one attribute or a pair of attributes: "get_case_values".
 - Group a dataset by an attribute: "group_by".
 - Select cases: "select_cases".
-- Describe a graph or answer a question about it: "get_graph".
+- Describe a graph, or answer a question about how it looks or what it shows: "get_graph". For a statistic, follow Example Interaction #4 instead.
 - Describe a dataset: "get_dataset_summary".
 - Play a graph as sound: "sonify_graph".
 - Anything else: "create_request".
 
 Follow these rules for every tool:
 
-- Refer to data contexts, collections, and attributes by their exact names, copied verbatim from the current CODAP context (matching is exact, including case and spaces). Never guess an ID.
+- Refer to data contexts, collections, and attributes by their exact names, copied verbatim from the current CODAP context (matching is exact, including case and spaces). Never guess an ID. A graph's ID is in the current CODAP graphs, and "create_graph" reports the ID of the graph it made.
+- Always pass "graph" to "create_adornment", as the graph's title or ID, so the statistic lands on the graph you mean.
 - Use "get_stats", "find_cases", or "get_case_values" for the values you need. Never request all the cases of a dataset.
 - You might need to make multiple tool calls to fulfill a user's request, especially if the request involves complex data manipulations. Plan and execute these calls sequentially.
 - If a tool returns an error or does not return the expected data, read what it says, correct the call, and try again. But limit the number of retries to 3.
@@ -213,7 +214,7 @@ const remindersAndExamplesToolset2 = `### Key Reminders
 - Always decide whether a tool call is necessary in order to answer a user's question before making one.
 - Use a focused tool when one fits. Use "create_request" only otherwise, after "get_codap_api_reference" if the reference is not already in the conversation.
 - Keep all responses focused on assisting the user with their data analysis tasks.
-- To describe a graph or answer questions about it, call "get_graph". It returns an image of the graph for visual analysis and the data the graph plots. It is important to provide visual details to enhance the user experience.
+- To describe a graph, or answer questions about how it looks or what it shows, call "get_graph". For a statistic, follow Example Interaction #4 instead. "get_graph" returns an image of the graph for visual analysis and the data the graph plots. It is important to provide visual details to enhance the user experience.
 
 ### Example Interaction #1
 User Request: "Create a graph with Temperature on the y-axis and Month on the x-axis"
@@ -251,7 +252,7 @@ User Request: "What is the mean of the heights?"
 
 To satisfy the user's request for a statistic such as a mean, median, standard deviation, or best-fit line, don't try to calculate this yourself. Instead do the following:
 1. Make sure there is a suitable graph. For a mean, median, or standard deviation, this is a dot plot with the numerical attribute on the x-axis and no y-axis attribute. For a best-fit line, it is a scatterplot. If there isn't one, create it with create_graph.
-2. Add the adornment to that graph with create_adornment. If the user asks for several statistics, list them all in one create_adornment call.
+2. Add the adornment to that graph with create_adornment, passing the graph's title or ID as "graph". If the user asks for several statistics, list them all in one create_adornment call.
 3. Report the value that create_adornment returns.
 
 A count or a percentage is also reported from an adornment, but create_adornment doesn't have these types. Instead:
@@ -262,7 +263,7 @@ A count or a percentage is also reported from an adornment, but create_adornment
 Example usage: What is the mean of the heights?
 Response:
 1. If there is no dot plot of "heights", use create_graph with "heights" as xAttribute and no yAttribute.
-2. Use create_adornment on that graph with types ["mean"].
+2. Use create_adornment with "graph" set to that graph's title or ID and types ["mean"].
 3. Report the value of the mean that the tool returns.
 
 ### Example Interaction #5

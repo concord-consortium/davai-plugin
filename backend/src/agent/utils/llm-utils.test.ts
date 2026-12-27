@@ -52,14 +52,14 @@ jest.mock("zod", () => ({
 import { ChatOpenAI } from "@langchain/openai";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
-import { AIMessage, HumanMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import {
   buildSystemMessage,
   callModel,
   createModelInstance,
   getOrCreateModelInstance,
-  kReferenceLoopReply,
 } from "./llm-utils";
+import { kReferenceLoopReply, MAX_TOKENS } from "../constants";
 import { codapApiDoc } from "../text/codap-api-documentation";
 import { kApiReferenceToolName } from "./toolset-schemas";
 import { descriptionGuidance } from "../text/description-templates";
@@ -171,6 +171,20 @@ describe("tool-set-2 instructions", () => {
     const example = instructionsToolset2.split("### Example Interaction #4")[1].split("\n### ")[0];
     expect(example).toContain("create_adornment");
     expect(example).toMatch(/"Count" or "Percent" adornment to that graph with create_request/);
+  });
+
+  it("name the graph every adornment goes on", () => {
+    expect(instructionsToolset2).toContain('Always pass "graph" to "create_adornment"');
+    const example = instructionsToolset2.split("### Example Interaction #4")[1].split("\n### ")[0];
+    expect(example).toMatch(/with "graph" set to .* and types \["mean"\]/);
+  });
+
+  it("keep get_graph for what a graph looks like, and send statistic questions to Example #4", () => {
+    for (const line of instructionsToolset2.split("\n").filter((l) => /^- .*(Describe|describe) a graph/.test(l))) {
+      expect(line).toContain("how it looks or what it shows");
+      expect(line).toContain("Example Interaction #4");
+    }
+    expect(instructionsToolset2).not.toMatch(/answer (a question|questions) about it/);
   });
 
   it("share every section outside tool use with tool set 1", () => {
@@ -438,11 +452,14 @@ describe("callModel and the API reference tool", () => {
 
   // Model instances are cached by llmId, so each fake model needs an id of its own.
   let models = 0;
-  const useModel = (reply: (callNumber: number) => AIMessage) => {
+  const clients: Record<string, unknown> = {
+    OpenAI: ChatOpenAI, Google: ChatGoogleGenerativeAI, Anthropic: ChatAnthropic,
+  };
+  const useModel = (reply: (callNumber: number) => AIMessage, provider = "OpenAI") => {
     let calls = 0;
     const invoke = jest.fn(async (_input: any[]) => reply(calls++));
-    (ChatOpenAI as unknown as jest.Mock).mockImplementationOnce(() => ({ bindTools: () => ({ invoke }) }));
-    const llmId = JSON.stringify({ id: `gpt-4-reference-${++models}`, provider: "OpenAI" });
+    (clients[provider] as jest.Mock).mockImplementationOnce(() => ({ bindTools: () => ({ invoke }) }));
+    const llmId = JSON.stringify({ id: `gpt-4-reference-${++models}`, provider });
     const config = (toolset: number) => ({ configurable: { llmId, toolset } });
     return { invoke, config };
   };
@@ -461,12 +478,78 @@ describe("callModel and the API reference tool", () => {
     expect(invoke.mock.calls[1][0].map((m: any) => m.getType())).toEqual(["system", "human", "ai", "tool"]);
   });
 
-  it("stops handing out the reference after two fetches in a turn", async () => {
+  it("hands out the reference once in a turn, however often it is asked for", async () => {
     const { config } = script(reference("r1"), reference("r2"), reference("r3"), new AIMessage("done"));
     const { messages } = await callModel(stateWith("x"), config(2));
 
-    expect(toolTexts(messages)).toEqual([codapApiDoc, codapApiDoc, kAlreadyText]);
+    expect(toolTexts(messages)).toEqual([codapApiDoc, kAlreadyText, kAlreadyText]);
     expect(messages[messages.length - 1].content).toBe("done");
+  });
+
+  it("does not hand it out again in a later frame of the same conversation", async () => {
+    const { config } = script(
+      reference("r1"), call("create_request", "c1"), reference("r2"), call("create_request", "c2"));
+    const first = await callModel(stateWith("delete the graph"), config(2));
+    const history = [
+      ...stateWith("delete the graph").messages, ...first.messages,
+      new ToolMessage({ tool_call_id: "c1", content: "{}" }),
+    ];
+    const second = await callModel({ messages: history }, config(2));
+
+    expect(toolTexts(second.messages)).toEqual([kAlreadyText]);
+    expect(toolTexts([...history, ...second.messages]).filter((text) => text === codapApiDoc)).toHaveLength(1);
+  });
+
+  it("hands it out again once it has been trimmed out of the conversation", async () => {
+    const { invoke, config } = script(reference("r2"), new AIMessage("done"));
+    const { messages } = await callModel({ messages: [
+      new HumanMessage("earlier"), reference("r1"),
+      new ToolMessage({ name: kApiReferenceToolName, tool_call_id: "r1", content: codapApiDoc }),
+      new AIMessage("ok"),
+      // Leaves room for the question that follows, but not for the turn above.
+      new HumanMessage("x".repeat(4 * (MAX_TOKENS - 1000))), new AIMessage("ok"),
+      new HumanMessage("delete the graph"),
+    ] }, config(2));
+
+    expect(toolTexts(invoke.mock.calls[0][0])).toEqual([]);
+    expect(toolTexts(messages)).toEqual([codapApiDoc]);
+    expect(toolTexts(invoke.mock.calls[1][0])).toEqual([codapApiDoc]);
+  });
+
+  describe("prompt caching of the reference", () => {
+    const cached = [{ type: "text", text: codapApiDoc, cache_control: { type: "ephemeral" } }];
+    const fetchOnce = async (provider: string, toolset = 2) => {
+      const replies = [reference("r1"), new AIMessage("done")];
+      const { invoke, config } = useModel((n) => replies[n], provider);
+      const { messages } = await callModel(stateWith("x"), config(toolset));
+      return { sent: invoke.mock.calls.map(([input]) => input), messages };
+    };
+
+    it("marks the reference for caching when it is sent to Anthropic, and stores it as plain text", async () => {
+      const { sent, messages } = await fetchOnce("Anthropic");
+
+      const result = sent[1].find((m: any) => m.getType() === "tool");
+      expect(result.content).toEqual(cached);
+      expect(result.tool_call_id).toBe("r1");
+      expect(toolTexts(messages)).toEqual([codapApiDoc]);
+    });
+
+    it("marks only the latest copy, so a request has two cache breakpoints at most", async () => {
+      const { invoke, config } = useModel(() => new AIMessage("done"), "Anthropic");
+      const copy = (id: string) => [
+        new HumanMessage("x"), reference(id), new ToolMessage({ tool_call_id: id, content: codapApiDoc }),
+      ];
+      await callModel({ messages: [...copy("r1"), ...copy("r2")] }, config(2));
+
+      const [sent] = invoke.mock.calls[0];
+      expect(toolTexts(sent)).toEqual([codapApiDoc, cached]);
+      expect(JSON.stringify(sent.map((m: any) => m.content)).match(/"cache_control"/g)).toHaveLength(2);
+    });
+
+    it.each(["OpenAI", "Google"])("sends %s the plain text", async (provider) => {
+      const { sent } = await fetchOnce(provider);
+      expect(toolTexts(sent[1])).toEqual([codapApiDoc]);
+    });
   });
 
   it("gives up after four model calls when the model only ever asks for the reference", async () => {

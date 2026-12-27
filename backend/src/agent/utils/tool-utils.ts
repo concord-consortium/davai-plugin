@@ -1,5 +1,5 @@
 import { ToolMessage, type BaseMessage } from "@langchain/core/messages";
-import { tool } from "@langchain/core/tools";
+import { tool, ToolInputParsingException } from "@langchain/core/tools";
 import { kToolset2Specs, type ToolSpec } from "./toolset-schemas.js";
 
 type SimpleTool = {
@@ -100,8 +100,8 @@ export const createRequestTool = makeCreateRequestTool(
   "Create a request to send to the CODAP Data Interactive API"
 );
 
-// With focused tools on offer, the generic tool is the fallback and the API reference is no
-// longer in the system prompt, so the model needs to be told both things here.
+// In tool set 2 the generic tool is the fallback, and the system prompt does not include the
+// API reference, so the model needs to be told both things here.
 const fallbackCreateRequestTool = makeCreateRequestTool(
   "Send any other request to the CODAP Data Interactive API. Use this only when no other tool fits. " +
   "Call get_codap_api_reference first if you have not seen the API reference in this conversation."
@@ -150,10 +150,15 @@ export const getDatasetSummaryTool = tool(
 // The plugin does the work of these tools; the server only passes the validated arguments on.
 const makePassThroughTool = ({ name, description, schema }: ToolSpec) => tool(
   async (rawArgs: unknown) => {
-    const args = normalizeArgs<Record<string, unknown>>(rawArgs);
+    const args = { ...normalizeArgs<Record<string, unknown>>(rawArgs) };
     if (name === "get_graph") {
-      return JSON.stringify({ ...args, graphID: coerceGraphIdtoInteger(args.graphID) });
+      if (!/^\s*\d+\s*$/.test(String(args.graphID))) {
+        throw new ToolInputParsingException("graphID must be a graph's numeric ID");
+      }
+      args.graphID = Number(args.graphID);
     }
+    if (typeof args.graph === "number") args.graph = String(args.graph);
+    if (typeof args.types === "string") args.types = [args.types];
     return JSON.stringify(args);
   },
   { name, description, schema: schema as any }
@@ -177,9 +182,22 @@ export const toolsFor = (toolset: Toolset): SimpleTool[] => toolsets[toolset];
 
 export const tools: SimpleTool[] = toolsFor(1);
 
+const describeType = (schema: any): string => {
+  if (schema.anyOf) return schema.anyOf.map(describeType).join(" or ");
+  if (schema.enum) return schema.enum.map((value: unknown) => JSON.stringify(value)).join(" or ");
+  if (schema.type === "array") return `array of ${describeType(schema.items)}s`;
+  return schema.type;
+};
+
+const describeArguments = ({ name, schema }: { name: string; schema: any }) => {
+  const args = Object.entries(schema.properties).map(([key, value]) =>
+    `${key} (${describeType(value)}, ${schema.required.includes(key) ? "required" : "optional"})`);
+  return `Arguments of ${name}: ${args.join(", ") || "none"}.`;
+};
+
 export const toolCallResponse = async (toolCall: any, toolset: Toolset = 1) => {
+  const definedTool = toolsFor(toolset).find((t) => t.name === toolCall?.name);
   try {
-    const definedTool = toolsFor(toolset).find((t) => t.name === toolCall.name);
     if (!definedTool) throw new Error(`Tool ${toolCall.name} not found`);
 
     const toolResult = await (definedTool as any).invoke(toolCall.args);
@@ -196,7 +214,12 @@ export const toolCallResponse = async (toolCall: any, toolset: Toolset = 1) => {
     // permanently broken (INVALID_TOOL_RESULTS). Throwing here would skip the client's
     // tool round-trip and orphan the tool_use. Instead return an answerable error
     // response: the client forwards it back as the tool result and the model recovers.
-    const message = error instanceof Error ? error.message : String(error);
+    let message = error instanceof Error ? error.message : String(error);
+    // LangChain does not say what was wrong with the arguments, so the model is told what the
+    // tool takes. Tool set 1's text must not change while released plugins use it.
+    if (toolset === 2 && definedTool && error instanceof ToolInputParsingException) {
+      message = `${message}. ${describeArguments(definedTool as any)}`;
+    }
     return {
       request: { status: "error", error: message },
       status: "requires_action",

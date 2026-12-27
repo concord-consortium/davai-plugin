@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { AIMessage, BaseMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { createRequestTool,
          sonifyGraphTool,
@@ -229,5 +230,61 @@ describe("tool sets", () => {
     const describe2 = (toolsFor(2).find(t => t.name === "create_request") as any).description;
     expect(describe1).toBe("Create a request to send to the CODAP Data Interactive API");
     expect(describe2).toContain("get_codap_api_reference");
+  });
+  it("keeps the definitions of tool set 1 exactly as released plugins know them", () => {
+    const definitions = toolsFor(1).map(({ name, description, schema }: any) => ({ name, description, schema }));
+    // A deliberate change to tool set 1 means updating this hash.
+    expect(createHash("sha256").update(JSON.stringify(definitions)).digest("hex")).toBe(
+      "9cd47db8713bf313e703cb9e9dc9f2732a02c41aed611771d51a2a93a76a690d");
+  });
+});
+
+describe("tool set 2 arguments", () => {
+  const call = async (name: string, args: unknown, toolset: 1 | 2 = 2) =>
+    (await toolCallResponse({ name, id: "t1", args }, toolset)).request;
+
+  it.each([
+    ["create_adornment", { types: "mean" }, { types: ["mean"] }],
+    ["create_adornment", { types: ["mean"], graph: 7 }, { types: ["mean"], graph: "7" }],
+    ["update_graph", { graph: 7, title: "Mass" }, { graph: "7", title: "Mass" }],
+    ["update_graph", { graph: "Height", title: "Mass" }, { graph: "Height", title: "Mass" }],
+    ["get_graph", { graphID: "7" }, { graphID: 7 }],
+  ])("%s accepts %j and passes it on in the form the plugin handles", async (name, args, request) => {
+    expect(await call(name, args)).toEqual(request);
+  });
+
+  it("names the arguments a tool expects when a call does not match", async () => {
+    expect(await call("create_graph", {})).toEqual({
+      status: "error",
+      error: "Received tool input did not match expected schema. Arguments of create_graph: " +
+        "dataContext (string, required), xAttribute (string, required), yAttribute (string, optional), " +
+        "legendAttribute (string, optional), title (string, optional).",
+    });
+  });
+
+  it.each([
+    ["create_adornment", { types: [] }, "types (array of strings or string, required)"],
+    ["create_adornment", { type: "mean" }, "graph (string or integer, optional)"],
+    ["select_cases", { dataContext: "Mammals", expression: "true", mode: "add" },
+      "mode (\"replace\" or \"extend\", optional)"],
+    ["sonify_graph", { graphID: "seven" }, "graphID (integer, required)"],
+    ["create_request", { action: "get" }, "resource (string, required)"],
+    ["get_graph", { graphID: "Height" }, "graphID (integer or string, required)"],
+    ["get_graph", { graphID: "7.5" }, "graphID (integer or string, required)"],
+  ])("explains the rejection of %s %j", async (name, args, text) => {
+    const request = await call(name, args);
+    expect(request.status).toBe("error");
+    expect(request.error).toContain(text);
+  });
+
+  it("still rejects an argument a tool does not have", async () => {
+    expect((await call("create_adornment", { types: "mean", color: "red" })).status).toBe("error");
+  });
+
+  it("leaves the error of a tool set 1 call as it was", async () => {
+    expect(await call("create_request", {}, 1))
+      .toEqual({ status: "error", error: "Received tool input did not match expected schema" });
+    expect(await call("sonify_graph", { graphID: "7" }, 1))
+      .toEqual({ status: "error", error: "Received tool input did not match expected schema" });
   });
 });

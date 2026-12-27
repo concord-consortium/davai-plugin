@@ -11,6 +11,11 @@ export const kApiReferenceToolName = "get_codap_api_reference";
 
 const str = { type: "string" };
 const int = { type: "integer" };
+// Models give an ID or a one-item list in either form, so both are accepted and tool-utils.ts
+// passes on the form the plugin handles.
+const strOrInt = { anyOf: [str, int] };
+const intOrStr = { anyOf: [int, str] };
+const strList = { anyOf: [{ type: "array", items: str, minItems: 1 }, str] };
 
 const objectSchema = (properties: Record<string, object>, required: string[] = []) =>
   ({ type: "object", properties, required, additionalProperties: false });
@@ -29,7 +34,7 @@ export const kToolset2Specs: ToolSpec[] = [
     description: "Change an existing graph's x-axis, y-axis, legend, or title. \"graph\" is the graph's title, " +
       "name, or ID, and defaults to the selected graph. At least one of xAttribute, yAttribute, " +
       "legendAttribute, or title is required. An axis or legend cannot be removed with this tool.",
-    schema: objectSchema({ graph: str, xAttribute: str, yAttribute: str, legendAttribute: str, title: str }),
+    schema: objectSchema({ graph: strOrInt, xAttribute: str, yAttribute: str, legendAttribute: str, title: str }),
   },
   {
     name: "create_adornment",
@@ -37,7 +42,7 @@ export const kToolset2Specs: ToolSpec[] = [
       "\"types\" is \"mean\", \"median\", or \"standard deviation\" (univariate numeric plots) or \"lsrl\", " +
       "the least-squares regression line (scatterplots). \"graph\" is the graph's title, name, or ID, and " +
       "defaults to the selected graph.",
-    schema: objectSchema({ graph: str, types: { type: "array", items: str, minItems: 1 } }, ["types"]),
+    schema: objectSchema({ graph: strOrInt, types: strList }, ["types"]),
   },
   {
     name: "create_attribute",
@@ -97,7 +102,7 @@ export const kToolset2Specs: ToolSpec[] = [
     name: "get_graph",
     description: "Get a graph's details, an image of it, and the data it plots, for describing or answering " +
       "questions about it.",
-    schema: objectSchema({ graphID: int }, ["graphID"]),
+    schema: objectSchema({ graphID: intOrStr }, ["graphID"]),
   },
   {
     name: kApiReferenceToolName,

@@ -19,6 +19,7 @@ import {
 } from "./tool-utils.js";
 import { kApiReferenceToolName } from "./toolset-schemas.js";
 import { trimHistory } from "./utils.js";
+import { kReferenceLoopReply } from "../constants.js";
 import { getAnthropicKey, getGoogleKey, getOpenAIKey } from "./env-utils.js";
 
 // In-VM checkpointer: conversation state lives in this microVM's memory for the
@@ -182,8 +183,6 @@ export const kMaxReferenceFetchesPerTurn = 2;
 // Room for every fetch, one refusal, and one more chance to act on it.
 const kMaxModelCallsPerTurn = kMaxReferenceFetchesPerTurn + 2;
 const kReferenceAlreadyGiven = "The API reference is already in this conversation.";
-export const kReferenceLoopReply =
-  "I couldn't work out how to do that in CODAP. Please try asking another way.";
 
 // Every call in the reply needs a result, or the provider rejects the next request.
 const answerReferenceCalls = (reply: BaseMessage, referenceContent: string) =>
@@ -194,6 +193,22 @@ const answerReferenceCalls = (reply: BaseMessage, referenceContent: string) =>
       ? referenceContent
       : JSON.stringify({ status: "error", error: TOOL_NOT_COMPLETED_ERROR }),
   }));
+
+const isReference = (message: BaseMessage) =>
+  message.getType() === "tool" && message.content === codapApiDoc;
+
+// Anthropic caches only up to a marked block, and the system prompt's mark comes before the
+// conversation. Marking the latest copy alone keeps a request within Anthropic's limit of four
+// marks. The mark is added to what is sent, not to the stored conversation, because no other
+// provider takes it.
+const withReferenceCached = (provider: string, messages: BaseMessage[]) => {
+  const latest = provider === "Anthropic" ? messages.map(isReference).lastIndexOf(true) : -1;
+  return messages.map((message, index) => index !== latest ? message : new ToolMessage({
+    name: message.name,
+    tool_call_id: (message as ToolMessage).tool_call_id,
+    content: [{ type: "text", text: codapApiDoc, cache_control: { type: "ephemeral" } }] as any,
+  }));
+};
 
 // The API reference is text this server already holds, so a request for it is answered
 // here and the model is asked again, rather than sending the call to the plugin. The
@@ -208,13 +223,15 @@ export const callModel = async (state: any, modelConfig: any) => {
   const added: BaseMessage[] = [];
   for (let modelCalls = 1; ; modelCalls++) {
     const trimmedMessages = await trimHistory(state.messages.concat(added));
-    const reply = await llm.invoke([systemMessage, ...trimmedMessages]);
+    const reply = await llm.invoke([systemMessage, ...withReferenceCached(provider, trimmedMessages)]);
     added.push(reply);
 
     if (toolset !== 2 || extractToolCalls(reply)[0]?.name !== kApiReferenceToolName) break;
 
+    // The reference is long, so it is sent again only when the next call would not carry it.
+    const alreadyGiven = (await trimHistory(state.messages.concat(added))).some(isReference);
     added.push(...answerReferenceCalls(
-      reply, modelCalls <= kMaxReferenceFetchesPerTurn ? codapApiDoc : kReferenceAlreadyGiven
+      reply, alreadyGiven || modelCalls > kMaxReferenceFetchesPerTurn ? kReferenceAlreadyGiven : codapApiDoc
     ));
     if (modelCalls === kMaxModelCallsPerTurn) {
       added.push(new AIMessage(kReferenceLoopReply));

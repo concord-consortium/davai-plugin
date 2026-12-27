@@ -19,6 +19,7 @@ import {
   isAbortError,
   withAccumulatedResponse,
 } from "./agent/utils/stream-utils.js";
+import { kReferenceLoopReply } from "./agent/constants.js";
 import type { TurnInput } from "./types.js";
 
 // A tool call becomes a requires_action payload; otherwise coerce content to a
@@ -100,8 +101,10 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
 
   const answeringToolCallId = input.kind === "tool" ? input.message.tool_call_id : undefined;
   const messages: any[] = [...buildToolRepairMessages(priorMessages, answeringToolCallId)];
-  let dataContexts: any = {};
-  let graphs: any = [];
+  // An undefined value keeps what the thread already holds. Tool set 1 is sent empty state
+  // after a tool result, and that must not change while released plugins use it.
+  let dataContexts: any = toolset === 2 ? input.dataContexts : {};
+  let graphs: any = toolset === 2 ? input.graphs : [];
 
   if (input.kind === "tool") {
     let toolMessageContent: string;
@@ -193,6 +196,9 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
   const usage = sumUsage(turnMessages);
   if (usage) built = { ...built, usage };
   const replies = turnMessages.filter((message) => message.getType?.() === "ai");
+  // `usage` is one total for the turn, so the number of calls behind it is reported beside it.
+  const modelCalls = replies.filter((reply) => reply.content !== kReferenceLoopReply).length;
+  built = { ...built, modelCalls: Math.max(1, modelCalls) };
   if (replies.length > 1) {
     replyText = replies.map((reply) => messageTextToString(reply.content)).filter(Boolean).join(kReplySeparator);
     if (typeof built.response === "string") built = { ...built, response: replyText };

@@ -22,6 +22,10 @@ export interface ToolTurnInput {
     content: string | any[];
     tool_call_id: string;
   };
+  // The state after the tool ran. Only tool set 2 uses them; when they are missing, the
+  // model keeps seeing the thread's previous values.
+  dataContexts?: any[];
+  graphs?: any[];
   effort?: string;
   toolset?: number;
 }

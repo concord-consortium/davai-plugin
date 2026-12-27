@@ -12,6 +12,8 @@ interface ScriptedReply {
   onStart?: () => void;
 }
 const mockScript: ScriptedReply[] = [];
+// The messages each model call was sent, in order.
+const mockSent: any[][] = [];
 jest.mock("@langchain/openai", () => {
   const { BaseChatModel } = jest.requireActual("@langchain/core/language_models/chat_models") as any;
   const { AIMessageChunk } = jest.requireActual("@langchain/core/messages") as any;
@@ -20,7 +22,8 @@ jest.mock("@langchain/openai", () => {
     _llmType() { return "scripted"; }
     bindTools() { return this; }
     async _generate(): Promise<any> { throw new Error("The scripted model only streams"); }
-    async *_streamResponseChunks(_messages: any, _options: any, runManager: any) {
+    async *_streamResponseChunks(messages: any, _options: any, runManager: any) {
+      mockSent.push(messages);
       const reply = mockScript.shift();
       if (!reply) throw new Error("No scripted reply left");
       reply.onStart?.();
@@ -240,6 +243,7 @@ describe("runTurn on the real graph", () => {
   });
   beforeEach(() => {
     mockScript.length = 0;
+    mockSent.length = 0;
     (getLangApp as jest.Mock).mockResolvedValue(realApp);
   });
 
@@ -280,6 +284,61 @@ describe("runTurn on the real graph", () => {
     const third = await run("real-1", { text: "Just this.", usage: usage(70, 3) });
     warn.mockRestore();
     expectOwnReply(third, "Just this.", 70, 3);
+  });
+
+  describe("the CODAP state in a tool turn's prompt", () => {
+    const toolTurn = (threadId: string, toolset: number | undefined, extra = {}) => ({
+      kind: "tool" as const, llmId: turn(threadId).llmId, threadId, toolset,
+      message: { content: "done", tool_call_id: "c1" }, ...extra,
+    });
+    const promptAfterToolResult = async (threadId: string, toolset: number | undefined, extra = {}) => {
+      mockScript.push({ text: "", calls: [{ id: "c1", name: "create_request" }] }, { text: "Done." });
+      await runTurn({
+        ...turn(threadId), toolset, dataContexts: { Mammals: { name: "Mammals" } } as any, graphs: [{ id: 7 }],
+      });
+      await runTurn(toolTurn(threadId, toolset, extra));
+      expect(mockSent).toHaveLength(2);
+      const prompt = mockSent[1][0].content as string;
+      return prompt.slice(prompt.indexOf("### Current CODAP Data Contexts:"));
+    };
+    const stateText = (dataContexts: any, graphs: any) =>
+      `### Current CODAP Data Contexts:\n      ${JSON.stringify(dataContexts, null, 2)}\n\n` +
+      `      ### Current CODAP Graphs:\n      ${JSON.stringify(graphs, null, 2)}`;
+
+    it("is what the frame carries, in tool set 2", async () => {
+      const prompt = await promptAfterToolResult("state-1", 2, {
+        dataContexts: { Mammals: { name: "Mammals", changed: true } }, graphs: [{ id: 7 }, { id: 8 }],
+      });
+      expect(prompt).toBe(stateText({ Mammals: { name: "Mammals", changed: true } }, [{ id: 7 }, { id: 8 }]));
+    });
+
+    it("is kept from the earlier turn when the frame carries none, in tool set 2", async () => {
+      const prompt = await promptAfterToolResult("state-2", 2);
+      expect(prompt).toBe(stateText({ Mammals: { name: "Mammals" } }, [{ id: 7 }]));
+    });
+
+    it.each([1, undefined])("is empty when the tool set is %p, whatever the frame carries", async (toolset) => {
+      const prompt = await promptAfterToolResult(`state-3-${toolset}`, toolset, {
+        dataContexts: { Mammals: {} }, graphs: [{ id: 8 }],
+      });
+      expect(prompt).toBe(stateText({}, []));
+    });
+  });
+
+  it("counts the model calls made in a turn", async () => {
+    const ordinary = await run("calls-1", { text: "Hi." });
+    expect(ordinary.out.modelCalls).toBe(1);
+    const withReference = await run("calls-1", reference("", "r1"), { text: "Done." });
+    expect(withReference.out.modelCalls).toBe(2);
+    // The reply that ends a reference loop is written by the server, not by a model call.
+    const loop = await run("calls-1", ...["a", "b", "c", "d"].map((id) => reference("", id)));
+    expect(loop.out.modelCalls).toBe(4);
+  });
+
+  it("counts one model call for a tool set 1 turn", async () => {
+    mockScript.push({ text: "", calls: [{ id: "c1", name: "create_request" }], usage: usage(10, 2) });
+    const out = await runTurn({ ...turn("calls-2"), toolset: undefined });
+    expect(out).toMatchObject({ status: "requires_action", modelCalls: 1 });
   });
 
   it("reports a turn cancelled during the model call that follows the reference", async () => {
