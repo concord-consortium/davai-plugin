@@ -10,6 +10,8 @@ import {
   buildToolRepairMessages,
   extractToolCalls,
   toolCallResponse,
+  toToolset,
+  type Toolset,
 } from "./agent/utils/tool-utils.js";
 import {
   messageTextToString,
@@ -21,13 +23,13 @@ import type { TurnInput } from "./types.js";
 
 // A tool call becomes a requires_action payload; otherwise coerce content to a
 // string (Anthropic can return content-block arrays). Exported for testing.
-export const buildResponse = async (message: any) => {
+export const buildResponse = async (message: any, toolset: Toolset = 1) => {
   const toolCalls = extractToolCalls(message);
   // Provider-reported token usage (LangChain-normalized) rides along on every
   // turn output so the client can price the session.
   const usage = message.usage_metadata;
   const base = toolCalls?.[0]
-    ? await toolCallResponse(toolCalls[0])
+    ? await toolCallResponse(toolCalls[0], toolset)
     : { response: messageTextToString(message.content) };
   return usage ? { ...base, usage } : base;
 };
@@ -55,11 +57,13 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
   // config.signal.aborted, so an undefined signal throws.
   const signal = opts.signal ?? new AbortController().signal;
 
+  const toolset = toToolset(input.toolset);
   const config: any = {
     configurable: {
       llmId: input.llmId,
       thread_id: input.threadId,
       effort: (input as any).effort,
+      toolset,
     },
     signal,
   };
@@ -147,7 +151,7 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
   }
 
   const built = finalMessage
-    ? await buildResponse(finalMessage)
+    ? await buildResponse(finalMessage, toolset)
     : { response: messageTextToString(accumulated) };
   return withAccumulatedResponse(built, messageTextToString(accumulated));
 }

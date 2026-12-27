@@ -7,10 +7,10 @@ import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { BaseMessage, SystemMessage } from "@langchain/core/messages";
 import { MemorySaver } from "@langchain/langgraph";
-import { instructions } from "../text/instructions.js";
+import { instructions, instructionsToolset2 } from "../text/instructions.js";
 import { descriptionGuidance } from "../text/description-templates.js";
 import { codapApiDoc } from "../text/codap-api-documentation.js";
-import { extractToolCalls, toolCallResponse, tools } from "./tool-utils.js";
+import { extractToolCalls, toolCallResponse, toolsFor, type Toolset } from "./tool-utils.js";
 import { trimHistory } from "./utils.js";
 import { getAnthropicKey, getGoogleKey, getOpenAIKey } from "./env-utils.js";
 
@@ -21,16 +21,22 @@ const checkpointer = new MemorySaver();
 
 let llmInstances: Record<string, any> = {};
 
-// The system prompt is split at a cache boundary: the stable prefix (instructions,
-// description templates and API doc — identical for every request) versus the
-// per-request CODAP state. Built as plain strings, not a ChatPromptTemplate, so the API doc's braces need no escaping
-// and Anthropic's cache_control content blocks can be attached directly.
-const STABLE_SYSTEM_PREFIX = `${instructions}
+// The system prompt is split at a cache boundary: the stable prefix (identical for every
+// request using the same tool set) versus the per-request CODAP state. Built as plain
+// strings, not a ChatPromptTemplate, so the API doc's braces need no escaping and
+// Anthropic's cache_control content blocks can be attached directly. Tool set 2 leaves the
+// API doc out: its focused tools don't need it, and the model can fetch it with a tool.
+const STABLE_SYSTEM_PREFIXES: Record<Toolset, string> = {
+  1: `${instructions}
 
 ${descriptionGuidance}
 
       ### CODAP API documentation:
-      ${codapApiDoc}`;
+      ${codapApiDoc}`,
+  2: `${instructionsToolset2}
+
+${descriptionGuidance}`,
+};
 
 const volatileSystemSuffix = (dataContexts: any, graphs: any) => `
 
@@ -46,17 +52,18 @@ const volatileSystemSuffix = (dataContexts: any, graphs: any) => `
 // prefix is identical across users and turns, so every turn after the first within the
 // cache TTL hits it. Other providers cache automatically on their side and get the
 // same text as a single plain string — the split must not change prompt bytes.
-export const buildSystemMessage = (provider: string, dataContexts: any, graphs: any) => {
+export const buildSystemMessage = (provider: string, dataContexts: any, graphs: any, toolset: Toolset = 1) => {
+  const stable = STABLE_SYSTEM_PREFIXES[toolset];
   const volatile = volatileSystemSuffix(dataContexts, graphs);
   if (provider === "Anthropic") {
     return new SystemMessage({
       content: [
-        { type: "text", text: STABLE_SYSTEM_PREFIX, cache_control: { type: "ephemeral" } },
+        { type: "text", text: stable, cache_control: { type: "ephemeral" } },
         { type: "text", text: volatile },
       ] as any,
     });
   }
-  return new SystemMessage({ content: STABLE_SYSTEM_PREFIX + volatile });
+  return new SystemMessage({ content: stable + volatile });
 };
 
 // OpenAI reasoning models (gpt-5 and later families, and the o-series). These are routed through
@@ -146,8 +153,10 @@ export const createModelInstance = async (llm: string, effort?: string) => {
   throw new Error(`Unsupported LLM provider: ${provider}`);
 };
 
-export const getOrCreateModelInstance = async (llmId: string, effort?: string): Promise<any> => {
-  const cacheKey = `${llmId}::${effort ?? ""}`;
+export const getOrCreateModelInstance = async (
+  llmId: string, effort?: string, toolset: Toolset = 1
+): Promise<any> => {
+  const cacheKey = `${llmId}::${effort ?? ""}::${toolset}`;
   if (!llmInstances[cacheKey]) {
     const model = await createModelInstance(llmId, effort);
     const { provider } = JSON.parse(llmId);
@@ -156,20 +165,20 @@ export const getOrCreateModelInstance = async (llmId: string, effort?: string): 
         // Anthropic uses disable_parallel_tool_use in tool_choice instead of parallel_tool_calls
         ? { tool_choice: { type: "auto", disable_parallel_tool_use: true } }
         : { parallel_tool_calls: false };
-    llmInstances[cacheKey] = (model as any).bindTools(tools, callOptions);
+    llmInstances[cacheKey] = (model as any).bindTools(toolsFor(toolset), callOptions);
   }
 
   return llmInstances[cacheKey];
 };
 
 const callModel = async (state: any, modelConfig: any) => {
-  const { llmId, effort } = modelConfig.configurable;
-  const llm = await getOrCreateModelInstance(llmId, effort);
+  const { llmId, effort, toolset } = modelConfig.configurable;
+  const llm = await getOrCreateModelInstance(llmId, effort, toolset);
 
   const trimmedMessages = await trimHistory(state.messages);
 
   const { provider } = JSON.parse(llmId);
-  const systemMessage = buildSystemMessage(provider, state.dataContexts, state.graphs);
+  const systemMessage = buildSystemMessage(provider, state.dataContexts, state.graphs, toolset);
 
   const response = await llm.invoke([systemMessage, ...trimmedMessages]);
   return { messages: response };

@@ -53,6 +53,8 @@ import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { buildSystemMessage, createModelInstance, getOrCreateModelInstance } from "./llm-utils";
 import { descriptionGuidance } from "../text/description-templates";
+import { instructions, instructionsToolset2 } from "../text/instructions";
+import { toolsFor } from "./tool-utils";
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -113,6 +115,47 @@ describe("buildSystemMessage (Anthropic prompt caching)", () => {
     const openai = buildSystemMessage("OpenAI", dataContexts, graphs);
     const joined = (anthropic.content as any[]).map((b) => b.text).join("");
     expect(joined).toBe(openai.content);
+  });
+});
+
+describe("system prompt by tool set", () => {
+  const text = (m: any) => typeof m.content === "string" ? m.content : m.content.map((b: any) => b.text).join("");
+
+  it("leaves the tool-set-1 prompt exactly as it was", () => {
+    expect(text(buildSystemMessage("OpenAI", {}, []))).toBe(text(buildSystemMessage("OpenAI", {}, [], 1)));
+    expect(text(buildSystemMessage("OpenAI", {}, [], 1))).toContain("### CODAP API documentation:");
+    expect(text(buildSystemMessage("OpenAI", {}, [], 1))).toContain(instructions);
+  });
+
+  it("leaves the API documentation out of the tool-set-2 prompt", () => {
+    const prompt = text(buildSystemMessage("OpenAI", {}, [], 2));
+    expect(prompt).not.toContain("### CODAP API documentation:");
+    expect(prompt).toContain(`${instructionsToolset2}\n\n${descriptionGuidance}`);
+    expect(prompt).toContain("### Current CODAP Graphs:");
+  });
+
+  it("keeps the Anthropic cache breakpoint on the stable block for both tool sets", () => {
+    for (const toolset of [1, 2] as const) {
+      const [stable, volatile] = (buildSystemMessage("Anthropic", {}, [], toolset) as any).content;
+      expect(stable.cache_control).toEqual({ type: "ephemeral" });
+      expect(volatile.cache_control).toBeUndefined();
+    }
+  });
+});
+
+describe("tool-set-2 instructions", () => {
+  it("name the focused tools and not the in-prompt documentation", () => {
+    for (const name of ["create_graph", "create_adornment", "get_graph", "get_stats", "get_codap_api_reference"]) {
+      expect(instructionsToolset2).toContain(name);
+    }
+    expect(instructionsToolset2).not.toContain("via this system prompt");
+  });
+
+  it("share every section outside tool use with tool set 1", () => {
+    const section = (text: string, heading: string) => text.split(heading)[1]?.split("\n### ")[0];
+    for (const heading of ["### Role Description", "#### Formatting for Screen Readers", "### CODAP Data Entities"]) {
+      expect(section(instructionsToolset2, heading)).toBe(section(instructions, heading));
+    }
   });
 });
 
@@ -348,5 +391,19 @@ describe("getOrCreateModelInstance", () => {
       expect.any(Array),
       expect.not.objectContaining({ parallel_tool_calls: expect.anything() })
     );
+  });
+
+  it("keeps a separate instance for each tool set, bound to that set's tools", async () => {
+    const bindable = () => ({ bindTools: jest.fn((bound: unknown) => ({ bound })) }) as any;
+    (ChatOpenAI as unknown as jest.Mock).mockImplementationOnce(bindable).mockImplementationOnce(bindable);
+    const llmId = JSON.stringify({ id: "gpt-4.1", provider: "OpenAI" });
+
+    const first = await getOrCreateModelInstance(llmId, "low", 1);
+    const second = await getOrCreateModelInstance(llmId, "low", 2);
+
+    expect(first.bound).toBe(toolsFor(1));
+    expect(second.bound).toBe(toolsFor(2));
+    expect(await getOrCreateModelInstance(llmId, "low", 1)).toBe(first);
+    expect(await getOrCreateModelInstance(llmId, "low", 2)).toBe(second);
   });
 });
