@@ -11,7 +11,7 @@ import { SpeechServiceProvider, SpeechServiceContext } from "../contexts/speech-
 import { ISpeechService } from "../services/speech-service";
 import { mockTransportManager } from "../test-utils/mock-transport-manager";
 import { setupMockSpeechSynthesis, cleanupMockSpeechSynthesis } from "../test-utils/mock-speech-synthesis";
-import { DAVAI_SPEAKER } from "../constants";
+import { DAVAI_SPEAKER, DEBUG_SPEAKER } from "../constants";
 import { localLlmService, ILocalLlmLoadState } from "../utils/local-llm/local-llm-service";
 
 // Captures the callback the App component registers via onLoadStateChange, so tests can
@@ -191,6 +191,27 @@ describe("test load app", () => {
     renderApp();
 
     expect(await screen.findByText("bullet Apple")).toBeInTheDocument();
+  });
+
+  it("announces a status message that debug rows were added after", async () => {
+    mockAssistantStore.transcriptStore = {
+      messages: [
+        {
+          speaker: DAVAI_SPEAKER, isStreaming: false, id: "1", timestamp: "t",
+          messageContent: { content: "Looking at the graph.", kind: "announcement" }
+        },
+        {
+          speaker: DEBUG_SPEAKER, isStreaming: false, id: "2", timestamp: "t",
+          messageContent: { description: "Request sent to CODAP", content: "{}" },
+          plainTextContent: "{}"
+        }
+      ],
+      addMessage: jest.fn(),
+    };
+
+    renderApp();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Looking at the graph.");
   });
 
   it("stops any in-progress speech when a new message is submitted", () => {

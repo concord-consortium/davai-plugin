@@ -59,6 +59,7 @@ import { localLlmService } from "../utils/local-llm/local-llm-service";
 import { WsTransport } from "../utils/ws-transport";
 import { runLocalTurn } from "../utils/local-llm/local-llm-loop";
 import { dispatchTool } from "../utils/local-llm/tools";
+import { buildTranscriptTurns } from "../utils/local-llm/local-llm-prompt";
 import { buildSchemaDigest, buildGraphSeed } from "../utils/local-llm/local-llm-prefetch";
 import {
   getDatasetSummary, getGraphData, getTrimmedGraphDetails, getGraphDetails, getDataContexts
@@ -2052,5 +2053,94 @@ describe("hosted focused tools", () => {
 
     expect(sendRequest).toHaveBeenCalledTimes(1);
     expect(runTurn.mock.calls.map(([body]) => body.kind)).toEqual(["message"]);
+  });
+
+  describe("saying what a tool is doing", () => {
+    const announcements = (store: any) => store.transcriptStore.messages
+      .filter((m: any) => m.messageContent.kind === "announcement")
+      .map((m: any) => m.messageContent.content);
+
+    const submit = async (...outputs: any[]) => {
+      const store = await createHostedStore();
+      mockTurns(...outputs);
+      sendRequest.mockResolvedValue({ success: true });
+      await store.handleMessageSubmit("hello");
+      return store;
+    };
+
+    const codapRequest = () => toolCall("create_request", { action: "get", resource: "dataContextList" });
+
+    it("announces a tool call before the CODAP request is sent", async () => {
+      const store = await createHostedStore();
+      mockTurns(toolCall("get_graph", { graphID: 7 }), { response: "Done." });
+      let atSend: any[] = [];
+      sendRequest.mockImplementation(async () => {
+        atSend = store.transcriptStore.messages.filter((m) => m.speaker === DAVAI_SPEAKER)
+          .map((m) => m.messageContent);
+        return { success: true };
+      });
+
+      await store.handleMessageSubmit("hello");
+
+      expect(atSend).toEqual([{ content: "Looking at the graph.", kind: "announcement" }]);
+      expect(announcements(store)).toEqual(["Looking at the graph."]);
+    });
+
+    it("adds no announcement when the model wrote text before the tool call", async () => {
+      const store = await submit(
+        { ...toolCall("get_graph", { graphID: 7 }), response: "Let me look." }, { response: "Done." });
+
+      expect(announcements(store)).toEqual([]);
+    });
+
+    it("announces when the text before the tool call is only whitespace", async () => {
+      const store = await submit({ ...codapRequest(), response: "  \n" }, { response: "Done." });
+
+      expect(announcements(store)).toEqual(["Working in CODAP."]);
+    });
+
+    it("does not repeat the previous announcement within a turn", async () => {
+      const store = await submit(codapRequest(), codapRequest(), { response: "Done." });
+
+      expect(announcements(store)).toEqual(["Working in CODAP."]);
+    });
+
+    it("repeats an announcement when another came between, and in the next turn", async () => {
+      const store = await createHostedStore();
+      sendRequest.mockResolvedValue({ success: true });
+      const runTurn = mockTurns(
+        codapRequest(), toolCall("get_graph", { graphID: 7 }), codapRequest(), { response: "Done." },
+        codapRequest(), { response: "Done again." });
+
+      await store.handleMessageSubmit("hello");
+      await store.handleMessageSubmit("again");
+
+      expect(runTurn).toHaveBeenCalledTimes(6);
+      expect(announcements(store)).toEqual(
+        ["Working in CODAP.", "Looking at the graph.", "Working in CODAP.", "Working in CODAP."]);
+    });
+
+    it("announces nothing after a cancel", async () => {
+      const store = await createHostedStore();
+      let respond: (value: unknown) => void = () => undefined;
+      const runTurn = jest.fn().mockImplementation(() => new Promise((resolve) => { respond = resolve; }));
+      WsTransportMock.mockImplementationOnce(() => ({ runTurn, cancel: jest.fn(), close: jest.fn() }));
+
+      const pending = store.handleMessageSubmit("hello");
+      store.handleCancel();
+      respond(codapRequest());
+      await pending;
+
+      expect(announcements(store)).toEqual([]);
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
+
+    it("keeps announcements out of the model history", async () => {
+      const store = await submit(codapRequest(), { response: "Done." });
+
+      expect(announcements(store)).toEqual(["Working in CODAP."]);
+      expect(buildTranscriptTurns(store.transcriptStore.messages))
+        .toEqual([{ role: "assistant", content: "Done." }]);
+    });
   });
 });

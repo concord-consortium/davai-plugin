@@ -17,7 +17,7 @@ import { localLlmService } from "../utils/local-llm/local-llm-service";
 import { runLocalTurn } from "../utils/local-llm/local-llm-loop";
 import { buildLocalSystemPrompt, buildTranscriptTurns } from "../utils/local-llm/local-llm-prompt";
 import { initializeLocalTools, dispatchTool, buildToolDocs, ILocalToolContext } from "../utils/local-llm/tools";
-import { isRegistryTool, kToolset } from "../utils/hosted-tools";
+import { announcementFor, isRegistryTool, kToolset } from "../utils/hosted-tools";
 import { buildGraphSeed, buildSchemaDigest, deriveCurrentGraphId } from "../utils/local-llm/local-llm-prefetch";
 import { runLocalEval, summarizeEval, IEvalTurnResult } from "../utils/local-llm/eval/eval-runner";
 import { IEvalCase } from "../utils/local-llm/eval/eval-cases";
@@ -568,7 +568,9 @@ export const AssistantModel = types
         // that text as `response` on the tool-call payload, so finalize it here — this
         // captures it even when streaming display is off (finalizeStream finalizes an
         // in-progress streamed message in place, or adds + announces it when nothing
-        // was streamed). With no pre-tool text, just close out any partial stream.
+        // was streamed). With no pre-tool text, just close out any partial stream and say
+        // what the tool is doing, unless that was the last thing said this turn.
+        let lastAnnouncement: string | null = null;
         while (data?.status === "requires_action" && data?.tool_call_id) {
           // Cancel landed during a tool round: stop before executing the CODAP action.
           if (self.currentMessageId !== messageId) {
@@ -580,6 +582,12 @@ export const AssistantModel = types
             self.finalizeStream(data.response);
           } else {
             self.finishStream(true);
+            const { type, request } = data as unknown as IToolCallData;
+            const announcement = announcementFor(type, request as Record<string, any>);
+            if (announcement && announcement !== lastAnnouncement) {
+              self.addDavaiAnnouncement(announcement);
+              lastAnnouncement = announcement;
+            }
           }
           self.setShowLoadingIndicator(true); // re-show "Processing" for this tool phase
           const toolOutput = yield processToolCall(data as IToolCallData, messageId);

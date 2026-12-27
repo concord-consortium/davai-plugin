@@ -10,7 +10,7 @@ import { useShortcutsService } from "../contexts/shortcuts-service-context";
 import { useSpeechService } from "../contexts/speech-service-context";
 import { ChatInputComponent } from "./chat-input";
 import { ChatTranscriptComponent } from "./chat-transcript";
-import { DAVAI_SPEAKER, LOADING_NOTE, USER_SPEAKER, WEBGPU_UNAVAILABLE_MESSAGE, notificationsToIgnore } from "../constants";
+import { DAVAI_SPEAKER, DEBUG_SPEAKER, LOADING_NOTE, USER_SPEAKER, WEBGPU_UNAVAILABLE_MESSAGE, notificationsToIgnore } from "../constants";
 import { UserOptions } from "./user-options";
 import { GraphSonification } from "./graph-sonification";
 import { playSound } from "../utils/utils";
@@ -217,16 +217,21 @@ export const App = observer(() => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const announcedIdRef = useRef<string>();
+
   useEffect(() => {
     const { messages } = transcriptStore;
-    if (transcriptStore.messages.length > 0) {
-      const lastMessage = messages[messages.length - 1];
-      if (lastMessage.speaker === DAVAI_SPEAKER && !lastMessage.isStreaming) {
-        // Strip markdown and voice list/table structure (bullets -> "bullet", tables
-        // linearized) for the spoken/announced text — same handling as streamed chunks.
-        setAriaLiveText(forSpeechMultiline(lastMessage.messageContent.content));
-      }
-    }
+    // A status message can get debug rows after it in the same update, so look past them.
+    const lastShown = [...messages].reverse().find((m) => m.speaker !== DEBUG_SPEAKER);
+    if (!lastShown || lastShown.speaker !== DAVAI_SPEAKER || lastShown.isStreaming) return;
+    // Behind debug rows, only a status message is read, and only once: a later debug row
+    // must not replace whatever has been put in the live region since.
+    if (lastShown !== messages[messages.length - 1] &&
+      (lastShown.messageContent.kind !== "announcement" || lastShown.id === announcedIdRef.current)) return;
+    announcedIdRef.current = lastShown.id;
+    // Strip markdown and voice list/table structure (bullets -> "bullet", tables
+    // linearized) for the spoken/announced text — same handling as streamed chunks.
+    setAriaLiveText(forSpeechMultiline(lastShown.messageContent.content));
   }, [transcriptStore, transcriptStore.messages.length, setAriaLiveText]);
 
   useEffect(() => {

@@ -9,3 +9,38 @@ export const kRegistryToolNames: string[] = [
 ];
 
 export const isRegistryTool = (name: string) => kRegistryToolNames.includes(name);
+
+const adornmentName = (type: unknown) => {
+  const name = String(type).toLowerCase();
+  return name === "lsrl" ? "least-squares line" : name;
+};
+
+const joinNames = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+// What to say while a tool call runs, so the wait is not silent. Null means say nothing.
+export const announcementFor = (type: string, request: Record<string, unknown>): string | null => {
+  // A call the server could not prepare is only answered, never run.
+  if (request.status === "error") return null;
+  switch (type) {
+    case "create_graph":
+      return request.yAttribute
+        ? `Creating a graph of ${request.yAttribute} against ${request.xAttribute}.`
+        : `Creating a graph of ${request.xAttribute}.`;
+    case "update_graph": return "Changing the graph.";
+    case "create_adornment":
+      return `Adding the ${joinNames([request.types ?? request.type].flat().map(adornmentName))}.`;
+    case "create_attribute": return `Adding the attribute ${request.name}.`;
+    case "update_attribute": return `Updating the attribute ${request.attribute}.`;
+    case "get_stats":
+    case "find_cases":
+    case "get_case_values": return "Looking at the data.";
+    case "group_by": return `Grouping by ${request.attribute}.`;
+    case "select_cases": return "Selecting cases.";
+    case "get_graph": return "Looking at the graph.";
+    case "get_dataset_summary": return "Looking at the dataset.";
+    case "sonify_graph": return "Getting the graph ready to sonify.";
+    case "create_request": return "Working in CODAP.";
+    default: return null;
+  }
+};

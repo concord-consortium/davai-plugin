@@ -1,5 +1,5 @@
 import { kToolset2Specs } from "../../backend/src/agent/utils/toolset-schemas";
-import { isRegistryTool, kRegistryToolNames, kToolset } from "./hosted-tools";
+import { announcementFor, isRegistryTool, kRegistryToolNames, kToolset } from "./hosted-tools";
 import { initializeLocalTools } from "./local-llm/tools";
 import { getRegisteredTools } from "./local-llm/tools/registry";
 
@@ -44,4 +44,30 @@ it("offers every argument a registry tool documents", () => {
     const missing = documented.filter(key => !offered.includes(key) && !(key === "type" && offered.includes("types")));
     expect({ tool: tool.name, missing }).toEqual({ tool: tool.name, missing: [] });
   }
+});
+
+it.each([
+  ["create_graph", { xAttribute: "LifeSpan" }, "Creating a graph of LifeSpan."],
+  ["create_graph", { xAttribute: "Mass", yAttribute: "Speed" }, "Creating a graph of Speed against Mass."],
+  ["update_graph", { graph: "Height" }, "Changing the graph."],
+  ["create_adornment", { types: ["median", "standard deviation"] }, "Adding the median and standard deviation."],
+  ["create_adornment", { types: ["mean", "median", "lsrl"] }, "Adding the mean, median and least-squares line."],
+  ["create_adornment", { types: "LSRL" }, "Adding the least-squares line."],
+  ["create_adornment", { type: "mean" }, "Adding the mean."],
+  ["create_attribute", { name: "BMI" }, "Adding the attribute BMI."],
+  ["update_attribute", { attribute: "Mass" }, "Updating the attribute Mass."],
+  ["get_stats", {}, "Looking at the data."],
+  ["find_cases", {}, "Looking at the data."],
+  ["get_case_values", {}, "Looking at the data."],
+  ["group_by", { attribute: "Diet" }, "Grouping by Diet."],
+  ["select_cases", {}, "Selecting cases."],
+  ["get_graph", { graphID: 7 }, "Looking at the graph."],
+  ["get_dataset_summary", { dataContext: "Mammals" }, "Looking at the dataset."],
+  ["sonify_graph", { graphID: 7 }, "Getting the graph ready to sonify."],
+  ["create_request", { action: "get", resource: "dataContextList" }, "Working in CODAP."],
+])("announces %s %j", (type, request, text) => expect(announcementFor(type, request)).toBe(text));
+
+it("announces nothing for an error payload or an unknown tool", () => {
+  expect(announcementFor("create_graph", { status: "error", error: "bad" })).toBeNull();
+  expect(announcementFor("no_such_tool", {})).toBeNull();
 });
