@@ -33,7 +33,8 @@ const hasBothAxes = (g: any): boolean => typeof g?.xAttributeName === "string" &
 const isUnivariate = (g: any): boolean => hasAxis(g) && !hasBothAxes(g);
 
 // Uses the shared, RESOLVABLE graphLabel from resolve.ts, which never produces an empty string.
-const compatibleGraphsMessage = (type: string, graphs: any[]): string => {
+// In a multi-type call the retry hint also names the type, so a model does not resend the whole list.
+const compatibleGraphsMessage = (type: string, graphs: any[], multi: boolean): string => {
   const wantScatterplot = type === "LSRL";
   const candidates = graphs.filter(wantScatterplot ? hasBothAxes : isUnivariate);
   if (candidates.length === 0) return "No compatible graph exists — create one with create_graph.";
@@ -43,7 +44,10 @@ const compatibleGraphsMessage = (type: string, graphs: any[]): string => {
   // just listed information. Omitted when zero (nothing to name) or multiple (naming one would
   // be a guess) compatible graphs exist.
   if (candidates.length === 1) {
-    return `${listing} Call create_adornment again now with "graph": "${graphLabel(candidates[0])}".`;
+    const args = multi
+      ? `with only "type": "${type}" and "graph": "${graphLabel(candidates[0])}"`
+      : `with "graph": "${graphLabel(candidates[0])}"`;
+    return `${listing} Call create_adornment again now ${args}.`;
   }
   return listing;
 };
@@ -55,12 +59,23 @@ export const createAdornmentTool: ILocalTool = {
   validate(args, ctx) {
     const graph = resolveGraph(args.graph as string | undefined, ctx.graphs(), ctx.selectedGraphId());
     if (!graph.ok) return { ok: false, error: graph.error };
-    // `types` wins over `type` when both are given.
-    const listed = Array.isArray(args.types) ? (args.types as unknown[]) : null;
-    if (listed?.length === 0) {
-      return { ok: false, error: `Give at least one adornment type. Available: ${AVAILABLE_TYPES}.` };
+    // `types` wins over `type` when both are given; a lone string counts as a one-item list.
+    let requested: unknown[];
+    if (args.types === undefined || args.types === null) {
+      requested = [args.type];
+    } else if (typeof args.types === "string") {
+      requested = [args.types];
+    } else if (Array.isArray(args.types)) {
+      if (args.types.length === 0) {
+        return { ok: false, error: `Give at least one adornment type. Available: ${AVAILABLE_TYPES}.` };
+      }
+      requested = args.types;
+    } else {
+      return {
+        ok: false,
+        error: `"types" must be a list of adornment types, for example ["mean", "median"]. Available: ${AVAILABLE_TYPES}.`,
+      };
     }
-    const requested: unknown[] = listed ?? [args.type];
     const types: string[] = [];
     for (const raw of requested) {
       const type = normalizeType(String(raw ?? ""));
@@ -74,9 +89,10 @@ export const createAdornmentTool: ILocalTool = {
   },
   // Requests go one after another: each create changes the graph the next one reads.
   async execute(resolved, ctx) {
+    const types = resolved.types as string[];
     const sentences: string[] = [];
-    for (const type of resolved.types as string[]) {
-      sentences.push(await addAdornment(type, resolved.graphId, resolved.graphTitle as string, ctx));
+    for (const type of types) {
+      sentences.push(await addAdornment(type, resolved.graphId, resolved.graphTitle as string, ctx, types.length > 1));
     }
     return sentences.join(" ");
   },
@@ -87,6 +103,7 @@ const addAdornment = async (
   graphId: unknown,
   graphTitle: string,
   ctx: ILocalToolContext,
+  multi: boolean,
 ): Promise<string> => {
   const res = await ctx.sendCODAPRequest({
     action: "create",
@@ -97,7 +114,7 @@ const addAdornment = async (
     // Documented shape is a top-level `error` (backend/src/agent/text/codap-api-documentation.ts);
     // fall back to values.error for tolerance against older/nested response shapes.
     const reason = res?.error ?? res?.values?.error ?? "it may not apply to this plot type";
-    const options = compatibleGraphsMessage(type, ctx.graphs());
+    const options = compatibleGraphsMessage(type, ctx.graphs(), multi);
     return `The ${type} adornment could not be added to "${graphTitle}": ${reason}. Mean/median/standard deviation need a univariate numeric plot; LSRL needs a scatterplot. ${options}`;
   }
   return `Added ${type} adornment to "${graphTitle}": ${formatData(type, res?.values?.data?.[0])}.`;

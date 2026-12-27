@@ -194,6 +194,14 @@ describe("resolved graphTitle uses the shared graphLabel", () => {
 });
 
 describe("several adornments in one call", () => {
+  const mixedCtx = {
+    ...ctx,
+    graphs: () => [
+      { id: 42, title: "Heights", xAttributeName: "Height" },
+      { id: 43, title: "Height vs Mass", xAttributeName: "Height", yAttributeName: "Mass" },
+    ],
+  } as unknown as ILocalToolContext;
+
   it("adds several adornments in one call and reports each", async () => {
     send.mockResolvedValueOnce({ success: true, values: { data: [{ median: 12 }] } })
         .mockResolvedValueOnce({ success: true, values: { data: [{ mean: 13.3, min: 2, max: 24 }] } });
@@ -201,17 +209,48 @@ describe("several adornments in one call", () => {
     expect(v).toMatchObject({ ok: true, resolved: { types: ["Median", "Standard Deviation"] } });
     const out = await createAdornmentTool.execute((v as any).resolved, ctx);
     expect(send).toHaveBeenCalledTimes(2);
-    expect(out).toContain("Added Median adornment");
-    expect(out).toContain("Added Standard Deviation adornment");
+    expect(out).toBe(
+      'Added Median adornment to "Heights": median 12. ' +
+      'Added Standard Deviation adornment to "Heights": mean 13.3, range 2 to 24.',
+    );
   });
 
   it("keeps going when one of several adornments is refused", async () => {
     send.mockResolvedValueOnce({ success: false, error: "not a scatterplot" })
         .mockResolvedValueOnce({ success: true, values: { data: [{ mean: 13.3 }] } });
-    const v = createAdornmentTool.validate({ types: ["lsrl", "mean"] }, ctx);
-    const out = await createAdornmentTool.execute((v as any).resolved, ctx);
+    const v = createAdornmentTool.validate({ types: ["lsrl", "mean"] }, mixedCtx);
+    const out = await createAdornmentTool.execute((v as any).resolved, mixedCtx);
     expect(out).toContain("The LSRL adornment could not be added");
+    expect(out).toContain('Call create_adornment again now with only "type": "LSRL" and "graph": "Height vs Mass".');
     expect(out).toContain("Added Mean adornment");
+  });
+
+  it("a refused single type keeps the plain retry hint", async () => {
+    send.mockResolvedValueOnce({ success: false, error: "not a scatterplot" });
+    const v = createAdornmentTool.validate({ type: "lsrl" }, mixedCtx);
+    const out = await createAdornmentTool.execute((v as any).resolved, mixedCtx);
+    expect(out).toContain('Call create_adornment again now with "graph": "Height vs Mass".');
+    expect(out).not.toContain("with only");
+  });
+
+  it("accepts a single string as a one-item types list", () => {
+    expect(createAdornmentTool.validate({ types: "median" }, ctx))
+      .toMatchObject({ ok: true, resolved: { types: ["Median"] } });
+  });
+
+  it("rejects a types value that is neither a list nor a string", () => {
+    expect(createAdornmentTool.validate({ types: 5 }, ctx)).toEqual({
+      ok: false,
+      error: '"types" must be a list of adornment types, for example ["mean", "median"]. ' +
+        "Available: mean, median, standard deviation, lsrl.",
+    });
+  });
+
+  it("lets types win over type when both are given", () => {
+    expect(createAdornmentTool.validate({ type: "mean", types: ["median"] }, ctx))
+      .toMatchObject({ ok: true, resolved: { types: ["Median"] } });
+    expect(createAdornmentTool.validate({ type: "mean", types: "median" }, ctx))
+      .toMatchObject({ ok: true, resolved: { types: ["Median"] } });
   });
 
   it("rejects an unknown name in a list and an empty list", () => {
