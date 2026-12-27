@@ -131,6 +131,10 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
   let lastEmitted = 0;
   let textMessageId: string | undefined;
   let finalMessages: any[] = [];
+  // The first "values" event is the thread with this turn's input in, before the model runs, so
+  // it marks where this turn's output starts even when the earlier state could not be read.
+  let inputMessageCount: number | undefined;
+  let valuesEvents = 0;
 
   try {
     const stream = (await app.stream(
@@ -155,7 +159,11 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
         }
       } else if (mode === "values") {
         const msgs = (payload as any)?.messages;
-        if (Array.isArray(msgs) && msgs.length) finalMessages = msgs;
+        if (Array.isArray(msgs) && msgs.length) {
+          inputMessageCount ??= msgs.length;
+          valuesEvents++;
+          finalMessages = msgs;
+        }
       }
     }
   } catch (streamError) {
@@ -180,7 +188,8 @@ export async function runTurn(input: TurnInput, opts: RunTurnOpts = {}): Promise
     : { response: messageTextToString(accumulated) };
   let replyText = messageTextToString(accumulated);
 
-  const turnMessages = finalMessages.slice(priorMessages.length + messages.length);
+  // With no separate starting state, only the last message is known to be this turn's.
+  const turnMessages = finalMessages.slice(valuesEvents > 1 ? inputMessageCount : -1);
   const usage = sumUsage(turnMessages);
   if (usage) built = { ...built, usage };
   const replies = turnMessages.filter((message) => message.getType?.() === "ai");
