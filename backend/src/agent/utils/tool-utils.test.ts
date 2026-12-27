@@ -257,6 +257,8 @@ describe("tool set 2 arguments", () => {
     ["create_adornment", { graph: "LifeSpan", types: ["\"mean\""] }, { graph: "LifeSpan", types: ["mean"] }],
     ["create_adornment", { graph: "LifeSpan", types: ["[\"median\", \"standard deviation\"]"] },
       { graph: "LifeSpan", types: ["median", "standard deviation"] }],
+    ["create_adornment", { graph: "LifeSpan", types: "mean" }, { graph: "LifeSpan", types: ["mean"] }],
+    ["create_adornment", { graph: "LifeSpan", types: "[\"mean\"]" }, { graph: "LifeSpan", types: ["mean"] }],
     ["create_adornment", { types: [" mean ", "'median'"] }, { types: ["mean", "median"] }],
     ["create_adornment", { types: ["mean"], graph: 7 }, { types: ["mean"], graph: "7" }],
     ["update_graph", { graph: 7, title: "Mass" }, { graph: "7", title: "Mass" }],
@@ -277,7 +279,7 @@ describe("tool set 2 arguments", () => {
 
   it.each([
     ["create_adornment", { types: [] }, "types (array of strings, required)"],
-    ["create_adornment", { types: "mean" }, "types (array of strings, required)"],
+    ["create_adornment", { types: 5 }, "types (array of strings, required)"],
     ["create_adornment", { type: "mean" }, "graph (string or integer, optional)"],
     ["select_cases", { dataContext: "Mammals", expression: "true", mode: "add" },
       "mode (\"replace\" or \"extend\", optional)"],

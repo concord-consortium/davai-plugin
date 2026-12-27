@@ -173,7 +173,7 @@ const makePassThroughTool = ({ name, description, schema }: ToolSpec) => tool(
       args.graphID = Number(args.graphID);
     }
     if (typeof args.graph === "number") args.graph = String(args.graph);
-    if (args.types !== undefined) args.types = unwrapNames(args.types);
+    if (Array.isArray(args.types)) args.types = unwrapNames(args.types);
     return JSON.stringify(args);
   },
   { name, description, schema: schema as any }
@@ -210,12 +210,19 @@ const describeArguments = ({ name, schema }: { name: string; schema: any }) => {
   return `Arguments of ${name}: ${args.join(", ") || "none"}.`;
 };
 
+// The schema asks for the adornment types only as a list, but some models send a string anyway. It is
+// made a list before the arguments are validated, which would reject it.
+const listAdornmentTypes = (toolCall: any) =>
+  toolCall?.name === "create_adornment" && typeof toolCall.args?.types === "string"
+    ? { ...toolCall.args, types: unwrapNames(toolCall.args.types) }
+    : toolCall.args;
+
 export const toolCallResponse = async (toolCall: any, toolset: Toolset = 1) => {
   const definedTool = toolsFor(toolset).find((t) => t.name === toolCall?.name);
   try {
     if (!definedTool) throw new Error(`Tool ${toolCall.name} not found`);
 
-    const toolResult = await (definedTool as any).invoke(toolCall.args);
+    const toolResult = await (definedTool as any).invoke(toolset === 2 ? listAdornmentTypes(toolCall) : toolCall.args);
     const parsedResult = JSON.parse(toolResult);
 
     return {

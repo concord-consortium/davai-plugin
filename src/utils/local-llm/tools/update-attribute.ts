@@ -136,8 +136,8 @@ export const updateAttributeTool: ILocalTool = {
       const problem = await formulaErrorClause(dataContextName, collectionName, currentName, formula);
       if (problem) {
         const others = clauses.filter((clause) => clause !== formulaClause);
-        const otherChanges = others.length ? ` Other changes: ${others.join("; ")}.` : "";
-        return `Updated attribute "${currentName}" in "${dataContextName}"${problem}${otherChanges}`;
+        const otherResults = others.length ? ` Other results: ${others.join("; ")}.` : "";
+        return `Updated attribute "${currentName}" in "${dataContextName}"${problem}${otherResults}`;
       }
     }
 

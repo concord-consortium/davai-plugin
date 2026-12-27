@@ -241,7 +241,16 @@ describe("checking that CODAP could evaluate the formula", () => {
     expect(await update({ formula, newName: "LogMass", unit: "kg" })).toBe(
       'Updated attribute "LogMass" in "Mammals", but CODAP could not evaluate its formula log10(`Mass`): ' +
       `Undefined function log10. Correct the formula with update_attribute. ${help} ` +
-      'Other changes: renamed to "LogMass"; unit set to "kg".');
+      'Other results: renamed to "LogMass"; unit set to "kg".');
+  });
+
+  it("does not call a failed move a change", async () => {
+    send.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: false, error: "bad position" });
+    readCases.mockResolvedValue(casesWith("Height", ["❌ Undefined function log10"]));
+    const out = await update({ formula, position: 9 });
+    expect(out).toContain("could not evaluate its formula");
+    expect(out).toMatch(/Other results: moving to position 9 failed: bad position\.$/);
+    expect(out).not.toMatch(/changes/i);
   });
 
   it("reports success when the values are ordinary or cannot be read", async () => {
