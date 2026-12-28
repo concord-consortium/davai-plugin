@@ -2057,7 +2057,7 @@ describe("hosted focused tools", () => {
       const store = await createHostedStore();
       (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce([]);
       await store.updateGraphs();
-      sendRequest.mockResolvedValue({ success: true });
+      sendRequest.mockResolvedValue({ success: true, values: { id: 7, title: "LifeSpan", type: "graph" } });
       const runTurn = mockTurns(createGraph, { response: "Done." });
       const graphs = [{ ...lifeSpanPlot, id: 7 }];
       (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce(graphs);
@@ -2102,12 +2102,16 @@ describe("hosted focused tools", () => {
     });
 
     it.each([
-      ["is new", [heightPlot, { ...lifeSpanPlot, id: 12 }], `${created} Its graph ID is 12.`],
-      ["is the latest of several new ones", [heightPlot, { id: 12 }, { id: 9 }], `${created} Its graph ID is 12.`],
-      ["is not in the list", [heightPlot], created],
-    ])("is given when it %s", async (_case, graphs, expected) => {
+      ["CODAP's own answer, when the graph is new", { id: 12 }, [heightPlot, { ...lifeSpanPlot, id: 12 }],
+        `${created} Its graph ID is 12.`],
+      // A graph the student makes while the request is pending has a later ID than DAVAI's.
+      ["CODAP's own answer, not a later graph the student made meanwhile", { id: 55 },
+        [heightPlot, { ...lifeSpanPlot, id: 55 }, { id: 56 }], `${created} Its graph ID is 55.`],
+      ["nothing when CODAP's answer carries no ID", {}, [heightPlot, { ...lifeSpanPlot, id: 12 }], created],
+      ["nothing when CODAP's answer has no values", undefined, [heightPlot, { id: 12 }], created],
+    ])("is taken from %s", async (_case, values, graphs, expected) => {
       const store = await createHostedStore();
-      sendRequest.mockResolvedValue({ success: true });
+      sendRequest.mockResolvedValue({ success: true, values });
       (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce(graphs);
 
       expect(await store.processToolCall(createGraph as any)).toBe(expected);

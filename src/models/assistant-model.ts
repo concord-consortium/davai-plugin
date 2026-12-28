@@ -373,14 +373,23 @@ export const AssistantModel = types
 
         if (isRegistryTool(data.type)) {
           const isCurrent = messageId === undefined ? undefined : () => self.currentMessageId === messageId;
-          const graphIds = (): number[] => (self.graphs ?? []).map((graph: any) => Number(graph.id));
-          const idsBefore = graphIds();
-          const output: string = yield dispatchTool(data.type, { ...data.request }, buildToolContext(isCurrent));
+          const context = buildToolContext(isCurrent);
           // get_graph and sonify_graph take an ID, which the shared tool's result does not give.
-          // CODAP's IDs increase, so the highest new one is the graph just made.
-          const newIds = graphIds().filter((id) => !idsBefore.includes(id));
-          return data.type === "create_graph" && output.startsWith("Created graph") && newIds.length
-            ? `${output} Its graph ID is ${Math.max(...newIds)}.`
+          // It is read from CODAP's answer to the create request: the graph list can also hold a
+          // graph the student made while the request was pending.
+          let createdGraphId: unknown;
+          const sendToCodap = context.sendCODAPRequest;
+          context.sendCODAPRequest = async (request: any) => {
+            const response = await sendToCodap(request);
+            if (request?.action === "create" && request?.values?.type === "graph" && response?.success !== false) {
+              createdGraphId = response?.values?.id;
+            }
+            return response;
+          };
+          const output: string = yield dispatchTool(data.type, { ...data.request }, context);
+          const hasId = typeof createdGraphId === "number" || typeof createdGraphId === "string";
+          return data.type === "create_graph" && output.startsWith("Created graph") && hasId
+            ? `${output} Its graph ID is ${createdGraphId}.`
             : output;
         } else if (data.type === "create_request" || data.type === "get_graph") {
           const { action, resource, values } = data.type === "get_graph"

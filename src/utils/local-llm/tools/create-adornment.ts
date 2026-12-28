@@ -82,7 +82,7 @@ const compatibleGraphsMessage = (type: string, graphs: any[], multi: boolean): s
   // be a guess) compatible graphs exist.
   if (candidates.length === 1) {
     const args = multi
-      ? `with only "type": "${type}" and "graph": "${graphLabel(candidates[0])}"`
+      ? `with only "types": ["${type}"] and "graph": "${graphLabel(candidates[0])}"`
       : `with "graph": "${graphLabel(candidates[0])}"`;
     return `${listing} Call create_adornment again now ${args}.`;
   }

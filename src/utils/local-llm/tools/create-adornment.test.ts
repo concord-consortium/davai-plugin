@@ -221,7 +221,7 @@ describe("several adornments in one call", () => {
     const v = createAdornmentTool.validate({ types: ["lsrl", "mean"] }, mixedCtx);
     const out = await createAdornmentTool.execute((v as any).resolved, mixedCtx);
     expect(out).toContain("The LSRL adornment could not be added");
-    expect(out).toContain('Call create_adornment again now with only "type": "LSRL" and "graph": "Height vs Mass".');
+    expect(out).toContain('Call create_adornment again now with only "types": ["LSRL"] and "graph": "Height vs Mass".');
     expect(out).toContain("Added Mean adornment");
   });
 
