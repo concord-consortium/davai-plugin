@@ -1,5 +1,6 @@
 import { ToolMessage, type BaseMessage } from "@langchain/core/messages";
-import { tool } from "@langchain/core/tools";
+import { tool, ToolInputParsingException } from "@langchain/core/tools";
+import { kToolset2Specs, type ToolSpec } from "./toolset-schemas.js";
 
 type SimpleTool = {
   invoke: (input: unknown) => Promise<string>;
@@ -75,7 +76,7 @@ const coerceGraphIdtoInteger = (v: unknown): number => {
   throw new Error("Invalid or missing graphID");
 };
 
-export const createRequestTool = tool(
+const makeCreateRequestTool = (description: string) => tool(
   async (rawArgs: unknown) => {
     try {
       const args = normalizeArgs<CreateRequestParams>(rawArgs);
@@ -90,9 +91,20 @@ export const createRequestTool = tool(
   },
   {
     name: "create_request",
-    description: "Create a request to send to the CODAP Data Interactive API",
+    description,
     schema: createRequestJsonSchema as any,
   }
+);
+
+export const createRequestTool = makeCreateRequestTool(
+  "Create a request to send to the CODAP Data Interactive API"
+);
+
+// In tool set 2 the generic tool is the fallback, and the system prompt does not include the
+// API reference, so the model needs to be told both things here.
+const fallbackCreateRequestTool = makeCreateRequestTool(
+  "Send any other request to the CODAP Data Interactive API. Use this only when no other tool fits. " +
+  "Call get_codap_api_reference first if you have not seen the API reference in this conversation."
 );
 
 export const sonifyGraphTool = tool(
@@ -135,16 +147,82 @@ export const getDatasetSummaryTool = tool(
   }
 );
 
-export const tools: SimpleTool[] = [
-  createRequestTool as any, sonifyGraphTool as any, getDatasetSummaryTool as any
-];
+// Models sometimes send a list of names as JSON text, on its own or inside a list. The plugin does
+// the same in create-adornment.ts, which cannot be imported here.
+const unwrapNames = (raw: unknown): string[] => {
+  if (Array.isArray(raw)) return raw.flatMap(unwrapNames);
+  const text = String(raw).trim();
+  if (/^["[]/.test(text)) {
+    try {
+      return unwrapNames(JSON.parse(text));
+    } catch {
+      // Not JSON after all, so it is read as a plain name.
+    }
+  }
+  return [text.replace(/^(["'])(.*)\1$/, "$2").trim()];
+};
 
-export const toolCallResponse = async (toolCall: any) => {
+// The plugin does the work of these tools; the server only passes the validated arguments on.
+const makePassThroughTool = ({ name, description, schema }: ToolSpec) => tool(
+  async (rawArgs: unknown) => {
+    const args = { ...normalizeArgs<Record<string, unknown>>(rawArgs) };
+    if (name === "get_graph") {
+      if (!/^\s*\d+\s*$/.test(String(args.graphID))) {
+        throw new ToolInputParsingException("graphID must be a graph's numeric ID");
+      }
+      args.graphID = Number(args.graphID);
+    }
+    if (typeof args.graph === "number") args.graph = String(args.graph);
+    if (Array.isArray(args.types)) args.types = unwrapNames(args.types);
+    return JSON.stringify(args);
+  },
+  { name, description, schema: schema as any }
+);
+
+export type Toolset = 1 | 2;
+
+export const toToolset = (value: unknown): Toolset => value === 2 ? 2 : 1;
+
+const toolsets: Record<Toolset, SimpleTool[]> = {
+  1: [createRequestTool as any, sonifyGraphTool as any, getDatasetSummaryTool as any],
+  2: [
+    ...kToolset2Specs.map((spec) => makePassThroughTool(spec) as any),
+    getDatasetSummaryTool as any,
+    sonifyGraphTool as any,
+    fallbackCreateRequestTool as any,
+  ],
+};
+
+export const toolsFor = (toolset: Toolset): SimpleTool[] => toolsets[toolset];
+
+export const tools: SimpleTool[] = toolsFor(1);
+
+const describeType = (schema: any): string => {
+  if (schema.anyOf) return schema.anyOf.map(describeType).join(" or ");
+  if (schema.enum) return schema.enum.map((value: unknown) => JSON.stringify(value)).join(" or ");
+  if (schema.type === "array") return `array of ${describeType(schema.items)}s`;
+  return schema.type;
+};
+
+const describeArguments = ({ name, schema }: { name: string; schema: any }) => {
+  const args = Object.entries(schema.properties).map(([key, value]) =>
+    `${key} (${describeType(value)}, ${schema.required.includes(key) ? "required" : "optional"})`);
+  return `Arguments of ${name}: ${args.join(", ") || "none"}.`;
+};
+
+// The schema asks for the adornment types only as a list, but some models send a string anyway. It is
+// made a list before the arguments are validated, which would reject it.
+const listAdornmentTypes = (toolCall: any) =>
+  toolCall?.name === "create_adornment" && typeof toolCall.args?.types === "string"
+    ? { ...toolCall.args, types: unwrapNames(toolCall.args.types) }
+    : toolCall.args;
+
+export const toolCallResponse = async (toolCall: any, toolset: Toolset = 1) => {
+  const definedTool = toolsFor(toolset).find((t) => t.name === toolCall?.name);
   try {
-    const definedTool = tools.find((t) => t.name === toolCall.name);
     if (!definedTool) throw new Error(`Tool ${toolCall.name} not found`);
 
-    const toolResult = await (definedTool as any).invoke(toolCall.args);
+    const toolResult = await (definedTool as any).invoke(toolset === 2 ? listAdornmentTypes(toolCall) : toolCall.args);
     const parsedResult = JSON.parse(toolResult);
 
     return {
@@ -158,7 +236,12 @@ export const toolCallResponse = async (toolCall: any) => {
     // permanently broken (INVALID_TOOL_RESULTS). Throwing here would skip the client's
     // tool round-trip and orphan the tool_use. Instead return an answerable error
     // response: the client forwards it back as the tool result and the model recovers.
-    const message = error instanceof Error ? error.message : String(error);
+    let message = error instanceof Error ? error.message : String(error);
+    // LangChain does not say what was wrong with the arguments, so the model is told what the
+    // tool takes. Tool set 1's text must not change while released plugins use it.
+    if (toolset === 2 && definedTool && error instanceof ToolInputParsingException) {
+      message = `${message}. ${describeArguments(definedTool as any)}`;
+    }
     return {
       request: { status: "error", error: message },
       status: "requires_action",

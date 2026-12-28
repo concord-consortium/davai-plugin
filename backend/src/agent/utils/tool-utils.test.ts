@@ -1,8 +1,11 @@
+import { createHash } from "crypto";
 import { AIMessage, BaseMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { createRequestTool,
          sonifyGraphTool,
          tools,
          toolCallResponse,
+         toolsFor,
+         toToolset,
          extractToolCalls,
          getUnansweredToolCallIds,
          buildToolRepairMessages,
@@ -184,5 +187,126 @@ describe("get_dataset_summary tool", () => {
 
   it("is offered alongside the other two tools", () => {
     expect(tools.map((t) => t.name)).toEqual(["create_request", "sonify_graph", "get_dataset_summary"]);
+  });
+});
+
+describe("tool sets", () => {
+  it("keeps tool set 1 as the three existing tools", () => {
+    expect(toolsFor(1).map(t => t.name)).toEqual(["create_request", "sonify_graph", "get_dataset_summary"]);
+    expect(toolsFor(1)).toEqual(tools);
+  });
+  it("offers the fifteen tool-set-2 tools", () => {
+    expect(toolsFor(2).map(t => t.name).sort()).toEqual([
+      "create_adornment", "create_attribute", "create_graph", "create_request", "find_cases",
+      "get_case_values", "get_codap_api_reference", "get_dataset_summary", "get_graph", "get_stats",
+      "group_by", "select_cases", "sonify_graph", "update_attribute", "update_graph"]);
+  });
+  it("describes CODAP's formula language where a formula is written", () => {
+    const describeTool = (name: string) => (toolsFor(2).find(t => t.name === name) as any).description;
+    for (const name of ["create_attribute", "update_attribute"]) {
+      for (const text of [/case-sensitive/, /\blog\b/, /\bln\b/, /\bisMissing\b/, /could not evaluate/]) {
+        expect(describeTool(name)).toMatch(text);
+      }
+    }
+    for (const name of ["select_cases", "find_cases"]) expect(describeTool(name)).toContain("create_attribute");
+  });
+  it("treats anything but the number 2 as tool set 1", () => {
+    expect([undefined, null, "2", 3, 1].map(toToolset)).toEqual([1, 1, 1, 1, 1]);
+    expect(toToolset(2)).toBe(2);
+  });
+  it("passes a focused tool call through to the plugin", async () => {
+    const out = await toolCallResponse(
+      { name: "create_graph", id: "t1", args: { dataContext: "Mammals", xAttribute: "LifeSpan" } }, 2);
+    expect(out).toEqual({ request: { dataContext: "Mammals", xAttribute: "LifeSpan" },
+      status: "requires_action", tool_call_id: "t1", type: "create_graph" });
+  });
+  it("passes the graph ID of get_graph through as a number", async () => {
+    const out = await toolCallResponse({ name: "get_graph", id: "t1", args: { graphID: 7 } }, 2);
+    expect(out).toMatchObject({ type: "get_graph", request: { graphID: 7 } });
+  });
+  it("answers a tool-set-2 tool asked of tool set 1 with an error the model can read", async () => {
+    const out = await toolCallResponse({ name: "create_graph", id: "t1", args: {} }, 1);
+    expect(out.request).toEqual({ status: "error", error: "Tool create_graph not found" });
+  });
+  it("runs the generic tool in tool set 2 whether or not the reference was fetched", async () => {
+    const out = await toolCallResponse(
+      { name: "create_request", id: "t2", args: { action: "get", resource: "dataContextList" } }, 2);
+    expect(out).toMatchObject({ type: "create_request", status: "requires_action",
+      request: { action: "get", resource: "dataContextList" } });
+  });
+  it("gives the generic tool a different description in tool set 2 only", () => {
+    const describe1 = (toolsFor(1).find(t => t.name === "create_request") as any).description;
+    const describe2 = (toolsFor(2).find(t => t.name === "create_request") as any).description;
+    expect(describe1).toBe("Create a request to send to the CODAP Data Interactive API");
+    expect(describe2).toContain("get_codap_api_reference");
+  });
+  it("keeps the definitions of tool set 1 exactly as released plugins know them", () => {
+    const definitions = toolsFor(1).map(({ name, description, schema }: any) => ({ name, description, schema }));
+    // A deliberate change to tool set 1 means updating this hash.
+    expect(createHash("sha256").update(JSON.stringify(definitions)).digest("hex")).toBe(
+      "9cd47db8713bf313e703cb9e9dc9f2732a02c41aed611771d51a2a93a76a690d");
+  });
+});
+
+describe("tool set 2 arguments", () => {
+  const call = async (name: string, args: unknown, toolset: 1 | 2 = 2) =>
+    (await toolCallResponse({ name, id: "t1", args }, toolset)).request;
+
+  it.each([
+    ["create_adornment", { graph: "LifeSpan", types: ["[\"mean\"]"] }, { graph: "LifeSpan", types: ["mean"] }],
+    ["create_adornment", { graph: "LifeSpan", types: ["\"mean\""] }, { graph: "LifeSpan", types: ["mean"] }],
+    ["create_adornment", { graph: "LifeSpan", types: ["[\"median\", \"standard deviation\"]"] },
+      { graph: "LifeSpan", types: ["median", "standard deviation"] }],
+    ["create_adornment", { graph: "LifeSpan", types: "mean" }, { graph: "LifeSpan", types: ["mean"] }],
+    ["create_adornment", { graph: "LifeSpan", types: "[\"mean\"]" }, { graph: "LifeSpan", types: ["mean"] }],
+    ["create_adornment", { types: [" mean ", "'median'"] }, { types: ["mean", "median"] }],
+    ["create_adornment", { types: ["mean"], graph: 7 }, { types: ["mean"], graph: "7" }],
+    ["update_graph", { graph: 7, title: "Mass" }, { graph: "7", title: "Mass" }],
+    ["update_graph", { graph: "Height", title: "Mass" }, { graph: "Height", title: "Mass" }],
+    ["get_graph", { graphID: "7" }, { graphID: 7 }],
+  ])("%s accepts %j and passes it on in the form the plugin handles", async (name, args, request) => {
+    expect(await call(name, args)).toEqual(request);
+  });
+
+  it("names the arguments a tool expects when a call does not match", async () => {
+    expect(await call("create_graph", {})).toEqual({
+      status: "error",
+      error: "Received tool input did not match expected schema. Arguments of create_graph: " +
+        "dataContext (string, required), xAttribute (string, required), yAttribute (string, optional), " +
+        "legendAttribute (string, optional), title (string, optional).",
+    });
+  });
+
+  it.each([
+    ["create_adornment", { types: [] }, "types (array of strings, required)"],
+    ["create_adornment", { types: 5 }, "types (array of strings, required)"],
+    ["create_adornment", { type: "mean" }, "graph (string or integer, optional)"],
+    ["select_cases", { dataContext: "Mammals", expression: "true", mode: "add" },
+      "mode (\"replace\" or \"extend\", optional)"],
+    ["sonify_graph", { graphID: "seven" }, "graphID (integer, required)"],
+    ["create_request", { action: "get" }, "resource (string, required)"],
+    ["get_graph", { graphID: "Height" }, "graphID (integer or string, required)"],
+    ["get_graph", { graphID: "7.5" }, "graphID (integer or string, required)"],
+  ])("explains the rejection of %s %j", async (name, args, text) => {
+    const request = await call(name, args);
+    expect(request.status).toBe("error");
+    expect(request.error).toContain(text);
+  });
+
+  // Offered a string as well, models send the list as JSON text.
+  it("asks for the adornment types only as a list", () => {
+    const { schema } = toolsFor(2).find(t => t.name === "create_adornment") as any;
+    expect(schema.properties.types).toEqual({ type: "array", items: { type: "string" }, minItems: 1 });
+  });
+
+  it("still rejects an argument a tool does not have", async () => {
+    expect((await call("create_adornment", { types: ["mean"], color: "red" })).status).toBe("error");
+  });
+
+  it("leaves the error of a tool set 1 call as it was", async () => {
+    expect(await call("create_request", {}, 1))
+      .toEqual({ status: "error", error: "Received tool input did not match expected schema" });
+    expect(await call("sonify_graph", { graphID: "7" }, 1))
+      .toEqual({ status: "error", error: "Received tool input did not match expected schema" });
   });
 });

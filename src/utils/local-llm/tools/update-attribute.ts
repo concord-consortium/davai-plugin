@@ -1,3 +1,4 @@
+import { formulaErrorClause } from "./formula-check";
 import { ILocalTool } from "./registry";
 import { extractBacktickRefs, resolveAttribute, resolveDataContext } from "./resolve";
 
@@ -80,6 +81,7 @@ export const updateAttributeTool: ILocalTool = {
 
     const hasAttributeFields = newName !== undefined || formula !== undefined || description !== undefined || unit !== undefined;
     const clauses: string[] = [];
+    const formulaClause = `formula set to ${formula}`;
     // The name the result sentence (and any position leg) should refer to going forward — the
     // new name once a rename succeeds, otherwise the name the attribute was already resolved to.
     let currentName = attributeName;
@@ -107,7 +109,7 @@ export const updateAttributeTool: ILocalTool = {
         currentName = newName;
         clauses.push(`renamed to "${newName}"`);
       }
-      if (formula !== undefined) clauses.push(`formula set to ${formula}`);
+      if (formula !== undefined) clauses.push(formulaClause);
       if (description !== undefined) clauses.push(`description set to "${description}"`);
       if (unit !== undefined) clauses.push(`unit set to "${unit}"`);
     }
@@ -127,6 +129,15 @@ export const updateAttributeTool: ILocalTool = {
         clauses.push(`moving to position ${position} failed: ${reason}`);
       } else {
         clauses.push(`moved to position ${position}`);
+      }
+    }
+
+    if (formula !== undefined) {
+      const problem = await formulaErrorClause(dataContextName, collectionName, currentName, formula);
+      if (problem) {
+        const others = clauses.filter((clause) => clause !== formulaClause);
+        const otherResults = others.length ? ` Other results: ${others.join("; ")}.` : "";
+        return `Updated attribute "${currentName}" in "${dataContextName}"${problem}${otherResults}`;
       }
     }
 

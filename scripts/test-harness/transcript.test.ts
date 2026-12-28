@@ -27,6 +27,14 @@ it("builds a turn from a tool-using exchange", () => {
     [{ type: "create_request", request: { action: "get", resource: "dataDisplay[7]" }, output: null }]);
 });
 
+it("adds up the model calls behind the turn's usage", () => {
+  const usage = (extra: object) => e("Debug Log", "Token usage", JSON.stringify({ input_tokens: 1, output_tokens: 1, ...extra }));
+  const modelCalls = (...entries: ReturnType<typeof e>[]) => turnFromEntries("scripted", "x", entries, false).modelCalls;
+  // An entry from a backend that does not report the number stands for one call.
+  expect(modelCalls(usage({ modelCalls: 3 }), usage({}), usage({ modelCalls: 1 }))).toBe(5);
+  expect(modelCalls()).toBe(0);
+});
+
 it("marks a failed turn and leaves its timing empty", () => {
   const turn = turnFromEntries("scripted", "x", [
     e("Debug Log", "Failed to handle message submit", "{}"), e("DAVAI", "", kErrorReply)], false);
@@ -190,5 +198,35 @@ describe("a turn with no usage recorded", () => {
       e("Debug Log", "Failed to handle message submit", "{}"), e("DAVAI", "", kErrorReply)], false);
     expect(turn.costUsd).toBe(0);
     expect(turnFromEntries("scripted", "x", [], true).costUsd).toBe(0);
+  });
+});
+
+describe("status announcements", () => {
+  const announcement = { ...e("DAVAI", "", "Looking at the graph."), kind: "announcement" };
+  const call = e("Debug Log", "Response from server",
+    JSON.stringify({ status: "requires_action", type: "get_graph", request: { graphID: 7 } }));
+
+  it("are not part of the reply", () => {
+    const turn = turnFromEntries("scripted", "x", [
+      e("User", "", "describe this graph"), announcement, call,
+      e("Debug Log", "Tool output generated", "{}"), e("DAVAI", "", "## Overview\nText.")], false);
+    expect(turn.reply).toBe("## Overview\nText.");
+  });
+
+  it("do not show that a model ran", () => {
+    const turn = turnFromEntries("scripted", "x", [e("User", "", "hi"), announcement], false);
+    expect(turn).toMatchObject({ reply: "", costUsd: 0 });
+  });
+
+  it("do not hide that the turn ended in the error message", () => {
+    const turn = turnFromEntries("scripted", "x", [e("DAVAI", "", kErrorReply), announcement], false);
+    expect(turn.errored).toBe(true);
+  });
+
+  it("leave a failed turn errored when the plugin marks its error message as one", () => {
+    const turn = turnFromEntries("scripted", "x", [
+      e("Debug Log", "Failed to handle message submit", "{}"),
+      { ...e("DAVAI", "", kErrorReply), kind: "announcement" }], false);
+    expect(turn).toMatchObject({ errored: true, reply: "" });
   });
 });

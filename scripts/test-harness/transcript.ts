@@ -46,8 +46,10 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     entries.filter(entry => entry.debugEvent === event).map(entry => entry.content);
   const elapsed = (text: string | undefined) => text === undefined ? null : parseElapsed(text);
 
-  // Text that DAVAI writes before a tool call is a message of its own.
-  const messages = entries.filter(entry => entry.speaker === "DAVAI" && entry.content.trim())
+  // Text that DAVAI writes before a tool call is a message of its own. Announcements are the
+  // plugin's words, not the model's.
+  const messages = entries
+    .filter(entry => entry.speaker === "DAVAI" && entry.kind !== "announcement" && entry.content.trim())
     .map(entry => entry.content);
 
   const usages = contents("Token usage").map(content => parseJson(content) ?? {});
@@ -81,6 +83,8 @@ export function turnFromEntries(kind: TurnKind, prompt: string, entries: Transcr
     costUsd: priced ? total("estCost") : null,
     inputTokens: total("input_tokens"),
     outputTokens: total("output_tokens"),
+    // The backend can call the model more than once for one usage entry.
+    modelCalls: usages.reduce((sum, usage) => sum + (usage.modelCalls ?? 1), 0),
     toolCalls,
     codapRequests: contents("Request sent to CODAP").map(parseJson).filter(request => request !== null),
     codapResponses: contents("Response from CODAP").map(parseOrKeep),

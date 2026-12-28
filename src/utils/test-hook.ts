@@ -3,10 +3,15 @@
 import { ChatMessage } from "../types";
 import { DEBUG_SPEAKER } from "../constants";
 import { IMAGE_DATA_URI_RE } from "./transcript-utils";
+import { kToolset } from "./hosted-tools";
 
-export interface ITestTranscriptEntry { timestamp: string; speaker: string; debugEvent: string; content: string; }
+export interface ITestTranscriptEntry {
+  timestamp: string; speaker: string; debugEvent: string; content: string; kind?: string;
+}
 
 export interface IDavaiTestHook {
+  /** The backend tool set this plugin asks for. */
+  toolset: number;
   /** Submits a chat message and resolves when the turn it started is over. */
   send(text: string): Promise<void>;
   whenIdle(): Promise<void>;
@@ -36,6 +41,7 @@ export function createTestHook(deps: ITestHookDeps): IDavaiTestHook {
   };
 
   return {
+    toolset: kToolset,
     async send(text: string) {
       await whenIdle();
       await submit(text);
@@ -51,6 +57,7 @@ export function createTestHook(deps: ITestHookDeps): IDavaiTestHook {
         speaker: message.speaker,
         debugEvent: isDebug ? message.messageContent.description ?? "" : "",
         content: content.replace(IMAGE_DATA_URI_RE, "[image]"),
+        ...(message.messageContent.kind && { kind: message.messageContent.kind }),
       };
     }),
     codapRequest: (request: unknown) => sendCodapRequest(request),

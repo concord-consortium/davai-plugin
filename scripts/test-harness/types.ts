@@ -1,4 +1,7 @@
-export interface TranscriptEntry { timestamp: string; speaker: string; debugEvent: string; content: string; }
+export interface TranscriptEntry {
+  timestamp: string; speaker: string; debugEvent: string; content: string;
+  kind?: string;                                     // "announcement" for status messages the plugin speaks
+}
 
 export interface DavaiSession {
   send(text: string): Promise<void>;                 // rejects with TimeoutError after the turn timeout
@@ -11,7 +14,7 @@ export class SessionLostError extends Error {}       // page crash or backend co
 
 export type TurnKind = "scripted" | "stock" | "followup";
 export interface ToolCall {
-  type: string;                                      // create_request | get_dataset_summary | sonify_graph
+  type: string;                                      // the tool's name, such as create_request or get_graph
   request: any;
   output: string | null;                             // what the plugin told the model, or null if the call was not answered
 }
@@ -20,6 +23,7 @@ export interface TurnRecord {
   firstTokenMs: number | null;                       // to the first word of the final answer, after any tool calls
   completedMs: number | null;
   costUsd: number | null; inputTokens: number; outputTokens: number;
+  modelCalls: number;                                // how many model calls the cost and tokens add up
   toolCalls: ToolCall[]; codapRequests: any[]; codapResponses: any[];
   datasetSummary: string | null; graphData: string[];
   backendAnswered: boolean;                          // a model call was reported, or words arrived

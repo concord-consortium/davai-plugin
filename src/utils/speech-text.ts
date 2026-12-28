@@ -73,3 +73,17 @@ export function chunkToSpeech(chunk: string, state: TableSpeechState): string {
     .filter((s) => s.trim())
     .join(", ");
 }
+
+// A live region only reads text that differs from what it holds, so a message that may repeat
+// ends in one of two invisible characters, taken in turn.
+export function createRepeatMarker(): (text: string) => string {
+  let flip = false;
+  return (text) => {
+    flip = !flip;
+    return `${text}${flip ? "\u200B" : "\u200C"}`;
+  };
+}
+
+export function stripRepeatMarker(text: string): string {
+  return text.replace(/[\u200B\u200C]$/, "");
+}

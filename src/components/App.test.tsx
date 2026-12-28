@@ -6,12 +6,13 @@ import { App } from "./App";
 import { mockAppConfig } from "../test-utils/mock-app-config";
 import { MockAppConfigProvider } from "../test-utils/app-config-provider";
 import { ShortcutsServiceProvider } from "../contexts/shortcuts-service-context";
-import { AriaLiveProvider } from "../contexts/aria-live-context";
+import { AriaLiveProvider, useAriaLive } from "../contexts/aria-live-context";
 import { SpeechServiceProvider, SpeechServiceContext } from "../contexts/speech-service-context";
-import { ISpeechService } from "../services/speech-service";
+import { ISpeechService, SpeechService } from "../services/speech-service";
 import { mockTransportManager } from "../test-utils/mock-transport-manager";
 import { setupMockSpeechSynthesis, cleanupMockSpeechSynthesis } from "../test-utils/mock-speech-synthesis";
-import { DAVAI_SPEAKER } from "../constants";
+import { DAVAI_SPEAKER, DEBUG_SPEAKER, USER_SPEAKER } from "../constants";
+import { ChatTranscriptModel } from "../models/chat-transcript-model";
 import { localLlmService, ILocalLlmLoadState } from "../utils/local-llm/local-llm-service";
 
 // Captures the callback the App component registers via onLoadStateChange, so tests can
@@ -191,6 +192,161 @@ describe("test load app", () => {
     renderApp();
 
     expect(await screen.findByText("bullet Apple")).toBeInTheDocument();
+  });
+
+  it("announces a status message that debug rows were added after", async () => {
+    mockAssistantStore.transcriptStore = {
+      messages: [
+        {
+          speaker: DAVAI_SPEAKER, isStreaming: false, id: "1", timestamp: "t",
+          messageContent: { content: "Looking at the graph.", kind: "announcement" }
+        },
+        {
+          speaker: DEBUG_SPEAKER, isStreaming: false, id: "2", timestamp: "t",
+          messageContent: { description: "Request sent to CODAP", content: "{}" },
+          plainTextContent: "{}"
+        }
+      ],
+      addMessage: jest.fn(),
+    };
+
+    renderApp();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Looking at the graph.");
+  });
+
+  describe("status messages in the live region", () => {
+    // Stands in for anything else that writes to the live region (replay, transcript capture).
+    let writeLiveText: (text: string) => void = () => undefined;
+    const LiveTextProbe = () => {
+      writeLiveText = useAriaLive().setAriaLiveText;
+      return null;
+    };
+    let enqueue: jest.SpyInstance;
+    let transcript: ReturnType<typeof ChatTranscriptModel.create>;
+
+    const renderWithProbe = () => {
+      enqueue = jest.spyOn(SpeechService.prototype, "enqueue");
+      transcript = ChatTranscriptModel.create({ messages: [] });
+      mockAssistantStore.transcriptStore = transcript;
+      return render(
+        <MockAppConfigProvider>
+          <ShortcutsServiceProvider>
+            <AriaLiveProvider>
+              <SpeechServiceProvider>
+                <App />
+                <LiveTextProbe />
+              </SpeechServiceProvider>
+            </AriaLiveProvider>
+          </ShortcutsServiceProvider>
+        </MockAppConfigProvider>
+      );
+    };
+
+    afterEach(() => enqueue.mockRestore());
+
+    const region = () => screen.getByRole("alert").textContent;
+    const addAnnouncement = (content: string) => act(() => {
+      transcript.addMessage(DAVAI_SPEAKER, { content, kind: "announcement" });
+      transcript.addMessage(DEBUG_SPEAKER, { description: "Request sent to CODAP", content: "{}" });
+    });
+    const addDebugRow = () => act(() => {
+      transcript.addMessage(DEBUG_SPEAKER, { description: "Tool output generated", content: "{}" });
+    });
+
+    it("reads the same status message again in a later turn", async () => {
+      renderWithProbe();
+      act(() => transcript.addMessage(USER_SPEAKER, { content: "question 1" }));
+      addAnnouncement("Looking at the data.");
+      const first = region();
+      await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
+
+      act(() => transcript.addMessage(USER_SPEAKER, { content: "question 2" }));
+      addAnnouncement("Looking at the data.");
+
+      expect(region()).not.toBe(first);
+      await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(2));
+      // The character that makes the two differ is not sent to speech.
+      expect(enqueue.mock.calls).toEqual([["Looking at the data."], ["Looking at the data."]]);
+    });
+
+    it("does not let a later debug row re-announce it or replace newer live text", async () => {
+      renderWithProbe();
+      addAnnouncement("Looking at the data.");
+      const announced = region();
+      await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
+      addDebugRow();
+      expect(region()).toBe(announced);
+
+      act(() => writeLiveText("Newer text"));
+      addDebugRow();
+
+      expect(region()).toBe("Newer text");
+    });
+
+    describe("when the student cancels", () => {
+      const kCancelled = "I've cancelled processing your message.";
+      const spoken = () =>
+        (window.speechSynthesis.speak as jest.Mock).mock.calls.map(([utterance]) => utterance.text);
+      const cancel = () => fireEvent.click(screen.getByTestId("chat-input-cancel"));
+      const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)));
+
+      beforeEach(() => {
+        (mockAppConfig as any).readAloudEnabled = true;
+        mockAssistantStore.isResponding = true;
+        mockAssistantStore.handleCancel.mockImplementation(() => addAnnouncement(kCancelled));
+      });
+      afterEach(() => {
+        (mockAppConfig as any).readAloudEnabled = false;
+        mockAssistantStore.handleCancel.mockReset();
+      });
+
+      it("speaks the confirmation and not an announcement that was still waiting", async () => {
+        renderWithProbe();
+        addAnnouncement("Looking at the data.");
+        cancel();
+        await settle();
+
+        expect(spoken()).toEqual([kCancelled]);
+      });
+
+      it("stops what is being spoken and drops what is queued behind it", async () => {
+        renderWithProbe();
+        addAnnouncement("Looking at the data.");
+        await waitFor(() => expect(spoken()).toEqual(["Looking at the data."]));
+        addAnnouncement("Working in CODAP.");
+        await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(2));
+        const [[speaking]] = (window.speechSynthesis.speak as jest.Mock).mock.calls;
+
+        cancel();
+        expect(window.speechSynthesis.cancel).toHaveBeenCalled();
+        act(() => speaking.onend());
+        await settle();
+
+        expect(spoken()).toEqual(["Looking at the data.", kCancelled]);
+      });
+
+      it("does not speak the rest of a reply that was still arriving", async () => {
+        renderWithProbe();
+        let id = "";
+        act(() => { id = transcript.addStreamingMessage(DAVAI_SPEAKER, { content: "The graph shows" }); });
+        cancel();
+        act(() => transcript.finalizeStreamingMessage(id, "The graph shows"));
+        await settle();
+
+        expect(spoken()).toEqual([kCancelled]);
+      });
+    });
+
+    it("does not read a reply that debug rows were added after", () => {
+      renderWithProbe();
+      act(() => {
+        transcript.addMessage(DAVAI_SPEAKER, { content: "A reply." });
+        transcript.addMessage(DEBUG_SPEAKER, { description: "Token usage", content: "{}" });
+      });
+
+      expect(region()).toBe("");
+    });
   });
 
   it("stops any in-progress speech when a new message is submitted", () => {

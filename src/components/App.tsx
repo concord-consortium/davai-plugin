@@ -10,7 +10,7 @@ import { useShortcutsService } from "../contexts/shortcuts-service-context";
 import { useSpeechService } from "../contexts/speech-service-context";
 import { ChatInputComponent } from "./chat-input";
 import { ChatTranscriptComponent } from "./chat-transcript";
-import { DAVAI_SPEAKER, LOADING_NOTE, USER_SPEAKER, WEBGPU_UNAVAILABLE_MESSAGE, notificationsToIgnore } from "../constants";
+import { DAVAI_SPEAKER, DEBUG_SPEAKER, LOADING_NOTE, USER_SPEAKER, WEBGPU_UNAVAILABLE_MESSAGE, notificationsToIgnore } from "../constants";
 import { UserOptions } from "./user-options";
 import { GraphSonification } from "./graph-sonification";
 import { playSound } from "../utils/utils";
@@ -20,7 +20,7 @@ import { ICODAPGraph } from "../types";
 import { GraphSonificationScheduler } from "../models/graph-sonification-scheduler";
 import { SpeakingIndicator } from "./speaking-indicator";
 import { StreamingAnnouncer } from "./streaming-announcer";
-import { forSpeechMultiline } from "../utils/speech-text";
+import { createRepeatMarker, forSpeechMultiline } from "../utils/speech-text";
 import { localLlmService } from "../utils/local-llm/local-llm-service";
 import { findEntryByLlmId } from "../utils/llm-effort";
 import { createLoadAnnouncer } from "./local-model-load-announcer";
@@ -217,16 +217,24 @@ export const App = observer(() => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const announcedIdRef = useRef<string>();
+  const markRepeatRef = useRef(createRepeatMarker());
+
   useEffect(() => {
     const { messages } = transcriptStore;
-    if (transcriptStore.messages.length > 0) {
-      const lastMessage = messages[messages.length - 1];
-      if (lastMessage.speaker === DAVAI_SPEAKER && !lastMessage.isStreaming) {
-        // Strip markdown and voice list/table structure (bullets -> "bullet", tables
-        // linearized) for the spoken/announced text — same handling as streamed chunks.
-        setAriaLiveText(forSpeechMultiline(lastMessage.messageContent.content));
-      }
-    }
+    // A status message can get debug rows after it in the same update, so look past them.
+    const lastShown = [...messages].reverse().find((m) => m.speaker !== DEBUG_SPEAKER);
+    if (!lastShown || lastShown.speaker !== DAVAI_SPEAKER || lastShown.isStreaming) return;
+    const isStatus = lastShown.messageContent.kind === "announcement";
+    // A status message is read once: a later debug row must not replace whatever has been put
+    // in the live region since. Anything else is read only while it is the last row.
+    if (isStatus ? lastShown.id === announcedIdRef.current : lastShown !== messages[messages.length - 1]) return;
+    // Strip markdown and voice list/table structure (bullets -> "bullet", tables
+    // linearized) for the spoken/announced text — same handling as streamed chunks.
+    const text = forSpeechMultiline(lastShown.messageContent.content);
+    if (isStatus) announcedIdRef.current = lastShown.id;
+    // The same status message recurs from turn to turn and has to be read each time.
+    setAriaLiveText(isStatus ? markRepeatRef.current(text) : text);
   }, [transcriptStore, transcriptStore.messages.length, setAriaLiveText]);
 
   useEffect(() => {
@@ -285,6 +293,9 @@ export const App = observer(() => {
   }, [appConfig.isDevMode, assistantStore, transcriptStore]);
 
   const handleCancel = () => {
+    // Suppressing as well as stopping keeps the end of a half-written reply from being read. The
+    // cancel confirmation lifts it, and is the last thing heard.
+    speechService.stopAndSuppress();
     assistantStore.handleCancel();
   };
 

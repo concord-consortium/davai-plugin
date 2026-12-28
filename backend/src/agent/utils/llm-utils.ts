@@ -5,13 +5,21 @@ import { ChatOpenAI } from "@langchain/openai";
 import { START, END, StateGraph, Annotation } from "@langchain/langgraph";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
-import { BaseMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, BaseMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
 import { MemorySaver } from "@langchain/langgraph";
-import { instructions } from "../text/instructions.js";
+import { instructions, instructionsToolset2 } from "../text/instructions.js";
 import { descriptionGuidance } from "../text/description-templates.js";
 import { codapApiDoc } from "../text/codap-api-documentation.js";
-import { extractToolCalls, toolCallResponse, tools } from "./tool-utils.js";
+import {
+  extractToolCalls,
+  toolCallResponse,
+  toolsFor,
+  TOOL_NOT_COMPLETED_ERROR,
+  type Toolset,
+} from "./tool-utils.js";
+import { kApiReferenceToolName } from "./toolset-schemas.js";
 import { trimHistory } from "./utils.js";
+import { kReferenceLoopReply } from "../constants.js";
 import { getAnthropicKey, getGoogleKey, getOpenAIKey } from "./env-utils.js";
 
 // In-VM checkpointer: conversation state lives in this microVM's memory for the
@@ -21,16 +29,22 @@ const checkpointer = new MemorySaver();
 
 let llmInstances: Record<string, any> = {};
 
-// The system prompt is split at a cache boundary: the stable prefix (instructions,
-// description templates and API doc — identical for every request) versus the
-// per-request CODAP state. Built as plain strings, not a ChatPromptTemplate, so the API doc's braces need no escaping
-// and Anthropic's cache_control content blocks can be attached directly.
-const STABLE_SYSTEM_PREFIX = `${instructions}
+// The system prompt is split at a cache boundary: the stable prefix (identical for every
+// request using the same tool set) versus the per-request CODAP state. Built as plain
+// strings, not a ChatPromptTemplate, so the API doc's braces need no escaping and
+// Anthropic's cache_control content blocks can be attached directly. Tool set 2 leaves the
+// API doc out: its focused tools don't need it, and the model can fetch it with a tool.
+const STABLE_SYSTEM_PREFIXES: Record<Toolset, string> = {
+  1: `${instructions}
 
 ${descriptionGuidance}
 
       ### CODAP API documentation:
-      ${codapApiDoc}`;
+      ${codapApiDoc}`,
+  2: `${instructionsToolset2}
+
+${descriptionGuidance}`,
+};
 
 const volatileSystemSuffix = (dataContexts: any, graphs: any) => `
 
@@ -46,17 +60,18 @@ const volatileSystemSuffix = (dataContexts: any, graphs: any) => `
 // prefix is identical across users and turns, so every turn after the first within the
 // cache TTL hits it. Other providers cache automatically on their side and get the
 // same text as a single plain string — the split must not change prompt bytes.
-export const buildSystemMessage = (provider: string, dataContexts: any, graphs: any) => {
+export const buildSystemMessage = (provider: string, dataContexts: any, graphs: any, toolset: Toolset = 1) => {
+  const stable = STABLE_SYSTEM_PREFIXES[toolset];
   const volatile = volatileSystemSuffix(dataContexts, graphs);
   if (provider === "Anthropic") {
     return new SystemMessage({
       content: [
-        { type: "text", text: STABLE_SYSTEM_PREFIX, cache_control: { type: "ephemeral" } },
+        { type: "text", text: stable, cache_control: { type: "ephemeral" } },
         { type: "text", text: volatile },
       ] as any,
     });
   }
-  return new SystemMessage({ content: STABLE_SYSTEM_PREFIX + volatile });
+  return new SystemMessage({ content: stable + volatile });
 };
 
 // OpenAI reasoning models (gpt-5 and later families, and the o-series). These are routed through
@@ -146,8 +161,10 @@ export const createModelInstance = async (llm: string, effort?: string) => {
   throw new Error(`Unsupported LLM provider: ${provider}`);
 };
 
-export const getOrCreateModelInstance = async (llmId: string, effort?: string): Promise<any> => {
-  const cacheKey = `${llmId}::${effort ?? ""}`;
+export const getOrCreateModelInstance = async (
+  llmId: string, effort?: string, toolset: Toolset = 1
+): Promise<any> => {
+  const cacheKey = `${llmId}::${effort ?? ""}::${toolset}`;
   if (!llmInstances[cacheKey]) {
     const model = await createModelInstance(llmId, effort);
     const { provider } = JSON.parse(llmId);
@@ -156,23 +173,73 @@ export const getOrCreateModelInstance = async (llmId: string, effort?: string): 
         // Anthropic uses disable_parallel_tool_use in tool_choice instead of parallel_tool_calls
         ? { tool_choice: { type: "auto", disable_parallel_tool_use: true } }
         : { parallel_tool_calls: false };
-    llmInstances[cacheKey] = (model as any).bindTools(tools, callOptions);
+    llmInstances[cacheKey] = (model as any).bindTools(toolsFor(toolset), callOptions);
   }
 
   return llmInstances[cacheKey];
 };
 
-const callModel = async (state: any, modelConfig: any) => {
-  const { llmId, effort } = modelConfig.configurable;
-  const llm = await getOrCreateModelInstance(llmId, effort);
+export const kMaxReferenceFetchesPerTurn = 2;
+// Room for every fetch, one refusal, and one more chance to act on it.
+const kMaxModelCallsPerTurn = kMaxReferenceFetchesPerTurn + 2;
+const kReferenceAlreadyGiven = "The API reference is already in this conversation.";
 
-  const trimmedMessages = await trimHistory(state.messages);
+// Every call in the reply needs a result, or the provider rejects the next request.
+const answerReferenceCalls = (reply: BaseMessage, referenceContent: string) =>
+  extractToolCalls(reply).map((toolCall) => new ToolMessage({
+    name: toolCall.name,
+    tool_call_id: toolCall.id,
+    content: toolCall.name === kApiReferenceToolName
+      ? referenceContent
+      : JSON.stringify({ status: "error", error: TOOL_NOT_COMPLETED_ERROR }),
+  }));
+
+const isReference = (message: BaseMessage) =>
+  message.getType() === "tool" && message.content === codapApiDoc;
+
+// Anthropic caches only up to a marked block, and the system prompt's mark comes before the
+// conversation. Marking the latest copy alone keeps a request within Anthropic's limit of four
+// marks. The mark is added to what is sent, not to the stored conversation, because no other
+// provider takes it.
+const withReferenceCached = (provider: string, messages: BaseMessage[]) => {
+  const latest = provider === "Anthropic" ? messages.map(isReference).lastIndexOf(true) : -1;
+  return messages.map((message, index) => index !== latest ? message : new ToolMessage({
+    name: message.name,
+    tool_call_id: (message as ToolMessage).tool_call_id,
+    content: [{ type: "text", text: codapApiDoc, cache_control: { type: "ephemeral" } }] as any,
+  }));
+};
+
+// The API reference is text this server already holds, so a request for it is answered
+// here and the model is asked again, rather than sending the call to the plugin. The
+// number of model calls is bounded so a model that keeps asking cannot run up cost.
+export const callModel = async (state: any, modelConfig: any) => {
+  const { llmId, effort, toolset } = modelConfig.configurable;
+  const llm = await getOrCreateModelInstance(llmId, effort, toolset);
 
   const { provider } = JSON.parse(llmId);
-  const systemMessage = buildSystemMessage(provider, state.dataContexts, state.graphs);
+  const systemMessage = buildSystemMessage(provider, state.dataContexts, state.graphs, toolset);
 
-  const response = await llm.invoke([systemMessage, ...trimmedMessages]);
-  return { messages: response };
+  const added: BaseMessage[] = [];
+  for (let modelCalls = 1; ; modelCalls++) {
+    const trimmedMessages = await trimHistory(state.messages.concat(added));
+    const reply = await llm.invoke([systemMessage, ...withReferenceCached(provider, trimmedMessages)]);
+    added.push(reply);
+
+    if (toolset !== 2 || extractToolCalls(reply)[0]?.name !== kApiReferenceToolName) break;
+
+    // The reference is long, so it is sent again only when the next call would not carry it.
+    const alreadyGiven = (await trimHistory(state.messages.concat(added))).some(isReference);
+    added.push(...answerReferenceCalls(
+      reply, alreadyGiven || modelCalls > kMaxReferenceFetchesPerTurn ? kReferenceAlreadyGiven : codapApiDoc
+    ));
+    if (modelCalls === kMaxModelCallsPerTurn) {
+      added.push(new AIMessage(kReferenceLoopReply));
+      break;
+    }
+  }
+
+  return { messages: added };
 };
 
 export const buildResponse = async (message: BaseMessage) => {

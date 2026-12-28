@@ -2,7 +2,8 @@ import { types } from "mobx-state-tree";
 import { AssistantModel } from "./assistant-model";
 import { ChatTranscriptModel } from "./chat-transcript-model";
 import { GraphSonificationModel } from "./graph-sonification-model";
-import { DAVAI_SPEAKER, USER_SPEAKER } from "../constants";
+import { DAVAI_SPEAKER, DEBUG_SPEAKER, USER_SPEAKER } from "../constants";
+import { formatJsonMessage } from "../utils/utils";
 
 jest.mock("../utils/ws-transport", () => ({
   WsTransport: jest.fn().mockImplementation(() => ({
@@ -59,9 +60,10 @@ import { localLlmService } from "../utils/local-llm/local-llm-service";
 import { WsTransport } from "../utils/ws-transport";
 import { runLocalTurn } from "../utils/local-llm/local-llm-loop";
 import { dispatchTool } from "../utils/local-llm/tools";
+import { buildTranscriptTurns } from "../utils/local-llm/local-llm-prompt";
 import { buildSchemaDigest, buildGraphSeed } from "../utils/local-llm/local-llm-prefetch";
 import {
-  getDatasetSummary, getGraphData, getTrimmedGraphDetails, getGraphDetails
+  getDatasetSummary, getGraphData, getTrimmedGraphDetails, getGraphDetails, getDataContexts
 } from "../utils/codap-api-utils";
 
 const WsTransportMock = WsTransport as unknown as jest.Mock;
@@ -1813,7 +1815,44 @@ describe("handleCancel debug log", () => {
   });
 });
 
+describe("the hosted cancel confirmation", () => {
+  afterEach(() => { jest.clearAllMocks(); });
+
+  it("is an announcement, so it is read aloud and stays out of the model's history", async () => {
+    const store = createStore();
+    store.handleMessageSubmit("hello");
+    await Promise.resolve();
+    store.handleCancel();
+
+    const confirmation = store.transcriptStore.messages.find((m) => /cancelled processing/.test(m.messageContent.content));
+    expect(confirmation?.speaker).toBe(DAVAI_SPEAKER);
+    expect(confirmation?.messageContent.kind).toBe("announcement");
+    expect(buildTranscriptTurns(store.transcriptStore.messages)).toEqual([]);
+    // What the transport replays to a fresh backend.
+    expect(WsTransportMock.mock.calls[0][0].onReconnect()).toEqual([]);
+  });
+});
+
 describe("session usage accumulation", () => {
+  it("records how many model calls the usage covers, without changing the cost", async () => {
+    const store = createStore();
+    store.setLlmId(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
+    const usage = { input_tokens: 100, output_tokens: 10 };
+    mockTurns(
+      { status: "requires_action", tool_call_id: "c1", type: "no_such_tool", request: {}, usage, modelCalls: 3 },
+      { response: "Done.", usage });
+
+    await store.handleMessageSubmit("hello");
+
+    const entries = store.transcriptStore.messages
+      .filter((m) => m.messageContent.description === "Token usage")
+      .map((m) => JSON.parse(m.messageContent.content));
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({ ...entries[1], modelCalls: 3 });
+    // A backend that does not report the number leaves it out.
+    expect(entries[1]).not.toHaveProperty("modelCalls");
+  });
+
   it("accumulates usage per model and prices the session (caching-aware)", () => {
     const store = createStore();
     store.setLlmId(JSON.stringify({ id: "claude-haiku-5-5", provider: "Anthropic" }));
@@ -1938,5 +1977,320 @@ describe("data computed for descriptions", () => {
 
     expect(output[2].text.endsWith('{"error":"graph data unavailable"}')).toBe(true);
     expect(output[2].text).not.toContain("null");
+  });
+});
+
+describe("hosted focused tools", () => {
+  const actualTools = jest.requireActual("../utils/local-llm/tools");
+  const sendRequest = codapInterface.sendRequest as jest.Mock;
+
+  const TestRootStore = types.model("TestRootStore", {
+    assistantStore: AssistantModel,
+    sonificationStore: GraphSonificationModel,
+  });
+
+  const mammals = {
+    name: "Mammals",
+    collections: [{ name: "Mammals", attrs: [{ name: "LifeSpan" }, { name: "Diet" }] }],
+  };
+  const heightPlot = { id: 7, name: "Height", title: "Height", plotType: "dotPlot", xAttributeName: "Height", xAttributeID: 1 };
+
+  const createHostedStore = async () => {
+    const transcriptStore = ChatTranscriptModel.create({ messages: [] });
+    const store = TestRootStore.create({
+      assistantStore: { transcriptStore, threadId: "thread-1" },
+      sonificationStore: { allGraphs: {}, binValues: {} },
+    }).assistantStore;
+    store.setLlmId(JSON.stringify({ id: "gpt-5.4-mini", provider: "OpenAI" }));
+    (getDataContexts as jest.Mock).mockResolvedValueOnce({ Mammals: mammals });
+    (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce([heightPlot]);
+    await store.updateDataContexts();
+    await store.updateGraphs();
+    return store;
+  };
+
+  const toolCall = (type: string, request: any) =>
+    ({ status: "requires_action", tool_call_id: "call-1", type, request });
+  const run = async (type: string, request: any) =>
+    (await createHostedStore()).processToolCall(toolCall(type, request) as any);
+
+  beforeEach(() => {
+    actualTools.initializeLocalTools();
+    (dispatchTool as jest.Mock).mockImplementation(actualTools.dispatchTool);
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+    (dispatchTool as jest.Mock).mockResolvedValue("tool ok");
+    sendRequest.mockReset();
+  });
+
+  it("asks for tool set 2 on the message turn and on the tool-result turn", async () => {
+    const store = await createHostedStore();
+    const runTurn = mockTurns(toolCall("no_such_tool", {}), { response: "Done." });
+
+    await store.handleMessageSubmit("hello");
+
+    expect(runTurn.mock.calls.map(([body]) => [body.kind, body.toolset])).toEqual([["message", 2], ["tool", 2]]);
+  });
+
+  it("runs a registry tool", async () => {
+    sendRequest.mockResolvedValue({ success: true, values: { id: 42 } });
+
+    const output = await run("create_graph", { dataContext: "Mammals", xAttribute: "LifeSpan" });
+
+    expect(sendRequest).toHaveBeenCalledWith({
+      action: "create", resource: "component",
+      values: expect.objectContaining({ type: "graph", xAttributeName: "LifeSpan" }),
+    });
+    expect(output).toContain("Created graph");
+    expect(getGraphDetails).toHaveBeenCalledTimes(1);
+  });
+
+  describe("the ID of a graph it created", () => {
+    const lifeSpanPlot = { ...heightPlot, name: "LifeSpan", title: "LifeSpan" };
+    const created = "Created graph \"LifeSpan\" (LifeSpan). It is now available for describing or sonifying.";
+
+    const createGraph = toolCall("create_graph", { dataContext: "Mammals", xAttribute: "LifeSpan" });
+
+    it("ends the create_graph result, and the next frame lists the graph", async () => {
+      const store = await createHostedStore();
+      (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce([]);
+      await store.updateGraphs();
+      sendRequest.mockResolvedValue({ success: true, values: { id: 7, title: "LifeSpan", type: "graph" } });
+      const runTurn = mockTurns(createGraph, { response: "Done." });
+      const graphs = [{ ...lifeSpanPlot, id: 7 }];
+      (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce(graphs);
+
+      await store.handleMessageSubmit("graph the life spans");
+
+      expect(runTurn.mock.calls[0][0].graphs).toEqual([]);
+      const [toolTurn] = runTurn.mock.calls[1];
+      expect(toolTurn.message.content).toBe(`${created} Its graph ID is 7.`);
+      expect(toolTurn.graphs).toEqual(graphs);
+      expect(toolTurn.dataContexts).toEqual({ Mammals: mammals });
+    });
+
+    it("is not given when the graph could not be created", async () => {
+      const store = await createHostedStore();
+      sendRequest.mockImplementation(async () => {
+        // A graph the student made meanwhile is not the one that was asked for.
+        (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce([heightPlot, { id: 12 }]);
+        await store.updateGraphs();
+        return { success: false, error: "no" };
+      });
+
+      expect(await store.processToolCall(createGraph as any)).toBe("Graph creation failed: no.");
+    });
+
+    it("is left out of the local model's result", async () => {
+      const store = await createHostedStore();
+      store.setLlmId(JSON.stringify({ id: "Qwen3-1.7B-q4f16_1-MLC", provider: "Local" }));
+      sendRequest.mockResolvedValue({ success: true });
+      (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce([heightPlot, { ...lifeSpanPlot, id: 12 }]);
+      let result = "";
+      (runLocalTurn as jest.Mock).mockImplementationOnce(async ({ executeTool }: any) => {
+        result = await executeTool("create_graph", createGraph.request);
+        return "Done.";
+      });
+
+      await store.handleMessageSubmitLocalLlm("graph the life spans");
+
+      expect(result).toBe(created);
+      expect(store.transcriptStore.messages.map((m: any) => m.messageContent.description))
+        .not.toContain("Request sent to CODAP");
+    });
+
+    it.each([
+      ["CODAP's own answer, when the graph is new", { id: 12 }, [heightPlot, { ...lifeSpanPlot, id: 12 }],
+        `${created} Its graph ID is 12.`],
+      // A graph the student makes while the request is pending has a later ID than DAVAI's.
+      ["CODAP's own answer, not a later graph the student made meanwhile", { id: 55 },
+        [heightPlot, { ...lifeSpanPlot, id: 55 }, { id: 56 }], `${created} Its graph ID is 55.`],
+      ["nothing when CODAP's answer carries no ID", {}, [heightPlot, { ...lifeSpanPlot, id: 12 }], created],
+      ["nothing when CODAP's answer has no values", undefined, [heightPlot, { id: 12 }], created],
+    ])("is taken from %s", async (_case, values, graphs, expected) => {
+      const store = await createHostedStore();
+      sendRequest.mockResolvedValue({ success: true, values });
+      (getTrimmedGraphDetails as jest.Mock).mockResolvedValueOnce(graphs);
+
+      expect(await store.processToolCall(createGraph as any)).toBe(expected);
+    });
+  });
+
+  it("answers get_graph with the image and the graph data", async () => {
+    sendRequest.mockResolvedValue({ success: true, values: { exportDataUri: "data:image/png;base64,AAAA" } });
+    (getGraphData as jest.Mock).mockResolvedValueOnce({ caseCount: 2 });
+
+    const output: any = await run("get_graph", { graphID: 7 });
+
+    expect(sendRequest).toHaveBeenCalledWith({ action: "get", resource: "dataDisplay[7]" });
+    expect(output).toHaveLength(3);
+    expect(output[1]).toEqual({ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } });
+  });
+
+  it("answers an unknown tool with an error result", async () => {
+    const output = await run("no_such_tool", {});
+    expect(output).toBe(JSON.stringify({ status: "error", error: "Unknown tool no_such_tool" }));
+  });
+
+  it("keeps sonify_graph on its graphID path", async () => {
+    sendRequest.mockResolvedValue({ success: true, values: { ...heightPlot, type: "graph" } });
+
+    const output = await run("sonify_graph", { graphID: 7 });
+
+    expect(output).toContain("is ready to be sonified");
+    expect(dispatchTool).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["create_adornment", { types: ["median", "mean"] }, { success: true, values: { data: [{ median: 1 }] } }],
+    ["group_by", { dataContext: "Mammals", attribute: "Diet" },
+      { success: true, values: { cases: [{ case: { id: 1, values: { Diet: "plants" } } }] } }],
+  ])("sends nothing further when the turn is cancelled during a %s request", async (type, request, response) => {
+    const store = await createHostedStore();
+    const runTurn = mockTurns(toolCall(type, request));
+    let respond: (value: unknown) => void = () => undefined;
+    sendRequest.mockImplementationOnce(() => new Promise((resolve) => { respond = resolve; }));
+    sendRequest.mockResolvedValue({ success: true });
+
+    const submit = store.handleMessageSubmit("hello");
+    while (!sendRequest.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    store.handleCancel();
+    respond(response);
+    await submit;
+
+    expect(sendRequest).toHaveBeenCalledTimes(1);
+    expect(runTurn.mock.calls.map(([body]) => body.kind)).toEqual(["message"]);
+  });
+
+  it("logs each CODAP request a focused tool makes, as create_request does", async () => {
+    const store = await createHostedStore();
+    mockTurns(toolCall("create_adornment", { types: ["mean", "median"] }), { response: "Done." });
+    const responses = [
+      { success: true, values: { data: [{ mean: 1 }] } }, { success: true, values: { data: [{ median: 2 }] } },
+    ];
+    responses.forEach((response) => sendRequest.mockResolvedValueOnce(response));
+
+    await store.handleMessageSubmit("add them");
+
+    const rows = store.transcriptStore.messages
+      .filter((m: any) => / CODAP$/.test(m.messageContent.description ?? ""))
+      .map((m: any) => [m.speaker, m.messageContent.description, m.messageContent.content]);
+    const request = (type: string) => ({ action: "create", resource: "component[7].adornment", values: { type } });
+    expect(rows).toEqual([
+      [DEBUG_SPEAKER, "Request sent to CODAP", formatJsonMessage(request("Mean"))],
+      [DEBUG_SPEAKER, "Response from CODAP", formatJsonMessage(responses[0])],
+      [DEBUG_SPEAKER, "Request sent to CODAP", formatJsonMessage(request("Median"))],
+      [DEBUG_SPEAKER, "Response from CODAP", formatJsonMessage(responses[1])],
+    ]);
+  });
+
+  describe("saying what a tool is doing", () => {
+    const announcements = (store: any) => store.transcriptStore.messages
+      .filter((m: any) => m.messageContent.kind === "announcement")
+      .map((m: any) => m.messageContent.content);
+
+    const submit = async (...outputs: any[]) => {
+      const store = await createHostedStore();
+      mockTurns(...outputs);
+      sendRequest.mockResolvedValue({ success: true });
+      await store.handleMessageSubmit("hello");
+      return store;
+    };
+
+    const codapRequest = () => toolCall("create_request", { action: "get", resource: "dataContextList" });
+
+    it("announces a tool call before the CODAP request is sent", async () => {
+      const store = await createHostedStore();
+      mockTurns(toolCall("get_graph", { graphID: 7 }), { response: "Done." });
+      let atSend: any[] = [];
+      sendRequest.mockImplementation(async () => {
+        atSend = store.transcriptStore.messages.filter((m) => m.speaker === DAVAI_SPEAKER)
+          .map((m) => m.messageContent);
+        return { success: true };
+      });
+
+      await store.handleMessageSubmit("hello");
+
+      expect(atSend).toEqual([{ content: "Looking at the graph.", kind: "announcement" }]);
+      expect(announcements(store)).toEqual(["Looking at the graph."]);
+    });
+
+    it("adds no announcement when the model wrote text before the tool call", async () => {
+      const store = await submit(
+        { ...toolCall("get_graph", { graphID: 7 }), response: "Let me look." }, { response: "Done." });
+
+      expect(announcements(store)).toEqual([]);
+    });
+
+    it("announces when the text before the tool call is only whitespace", async () => {
+      const store = await submit({ ...codapRequest(), response: "  \n" }, { response: "Done." });
+
+      expect(announcements(store)).toEqual(["Working in CODAP."]);
+    });
+
+    it("does not repeat the previous announcement within a turn", async () => {
+      const store = await submit(codapRequest(), codapRequest(), { response: "Done." });
+
+      expect(announcements(store)).toEqual(["Working in CODAP."]);
+    });
+
+    it("repeats an announcement when another came between, and in the next turn", async () => {
+      const store = await createHostedStore();
+      sendRequest.mockResolvedValue({ success: true });
+      const runTurn = mockTurns(
+        codapRequest(), toolCall("get_graph", { graphID: 7 }), codapRequest(), { response: "Done." },
+        codapRequest(), { response: "Done again." });
+
+      await store.handleMessageSubmit("hello");
+      await store.handleMessageSubmit("again");
+
+      expect(runTurn).toHaveBeenCalledTimes(6);
+      expect(announcements(store)).toEqual(
+        ["Working in CODAP.", "Looking at the graph.", "Working in CODAP.", "Working in CODAP."]);
+    });
+
+    it("announces nothing after a cancel", async () => {
+      const store = await createHostedStore();
+      let respond: (value: unknown) => void = () => undefined;
+      const runTurn = jest.fn().mockImplementation(() => new Promise((resolve) => { respond = resolve; }));
+      WsTransportMock.mockImplementationOnce(() => ({ runTurn, cancel: jest.fn(), close: jest.fn() }));
+
+      const pending = store.handleMessageSubmit("hello");
+      store.handleCancel();
+      respond(codapRequest());
+      await pending;
+
+      expect(announcements(store)).toEqual(["I've cancelled processing your message."]);
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
+
+    it("says the same thing again when the model wrote text in between", async () => {
+      const store = await submit(
+        codapRequest(), { ...codapRequest(), response: "Trying again." }, codapRequest(), { response: "Done." });
+
+      expect(announcements(store)).toEqual(["Working in CODAP.", "Working in CODAP."]);
+    });
+
+    it.each(["create_graph", "get_graph"])("still answers a %s call that has no request", async (type) => {
+      const store = await createHostedStore();
+      const runTurn = mockTurns(toolCall(type, undefined), { response: "Done." });
+
+      await store.handleMessageSubmit("hello");
+
+      expect(runTurn.mock.calls.map(([body]) => body.kind)).toEqual(["message", "tool"]);
+      expect(JSON.parse(runTurn.mock.calls[1][0].message.content)).toMatchObject({ status: "error" });
+      expect(sendRequest).not.toHaveBeenCalled();
+      expect(announcements(store)).toEqual([]);
+    });
+
+    it("keeps announcements out of the model history", async () => {
+      const store = await submit(codapRequest(), { response: "Done." });
+
+      expect(announcements(store)).toEqual(["Working in CODAP."]);
+      expect(buildTranscriptTurns(store.transcriptStore.messages))
+        .toEqual([{ role: "assistant", content: "Done." }]);
+    });
   });
 });

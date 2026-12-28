@@ -1,4 +1,6 @@
-import { backendOfSocket, checkSettings, createSession, isPluginFrame, PluginLink } from "./browser-session";
+import {
+  backendOfSocket, checkSettings, createSession, isPluginFrame, PluginLink, readToolset
+} from "./browser-session";
 import { SessionLostError, TimeoutError, TranscriptEntry } from "./types";
 
 const entry = (debugEvent: string, content: string): TranscriptEntry =>
@@ -64,6 +66,19 @@ describe("a session whose plugin reaches another backend than its address implie
     const failure = await setup({}, []).session.send("hi").catch(error => error);
     expect(failure).not.toBeInstanceOf(SessionLostError);
     expect(failure.message).toBe("Could not tell which backend the plugin is talking to");
+  });
+});
+
+describe("readToolset", () => {
+  const hookOn = (davaiTest: object) => ({ evaluate: async (read: any) => read(davaiTest) }) as any;
+
+  it("is the tool set the plugin asks for", async () => {
+    expect(await readToolset(hookOn({ toolset: 2 }))).toBe(2);
+  });
+
+  it("is 1 for a plugin whose hook does not say, or says something unknown", async () => {
+    expect(await readToolset(hookOn({}))).toBe(1);
+    expect(await readToolset(hookOn({ toolset: 9 }))).toBe(1);
   });
 });
 

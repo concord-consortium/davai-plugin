@@ -1,5 +1,5 @@
 // How DAVAI describes datasets and graphs. Joined into the system prompt after the
-// instructions (see STABLE_SYSTEM_PREFIX in ../utils/llm-utils.ts).
+// instructions (see STABLE_SYSTEM_PREFIXES in ../utils/llm-utils.ts).
 //
 // Rules that apply to more than one template are stated once, in sharedDescriptionRules.
 // Each template is its own export so a template can be supplied on its own later.

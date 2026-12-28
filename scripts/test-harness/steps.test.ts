@@ -23,7 +23,7 @@ const withAttribute = (values: string[], name = "SpeedCategory", collection = "C
 
 const turn = (overrides: Partial<TurnRecord> = {}): TurnRecord => ({
   kind: "scripted", prompt: "p", reply: "Done.", firstTokenMs: 1, completedMs: 2, costUsd: 0,
-  inputTokens: 0, outputTokens: 0, toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [],
+  inputTokens: 0, outputTokens: 0, modelCalls: 1, toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [],
   backendAnswered: true, errored: false, timedOut: false, ...overrides
 });
 
@@ -77,7 +77,7 @@ describe("steps", () => {
   it("fixes the stock reply, follow-up limit and checks version", () => {
     expect(kStockReply).toBe("Use your best judgment and go ahead.");
     expect(kMaxFollowups).toBe(3);
-    expect(kChecksVersion).toBe(3);
+    expect(kChecksVersion).toBe(5);
   });
 });
 
@@ -202,6 +202,14 @@ describe("step 5", () => {
     expect(completed(5, { after, turns: [turn({ reply: kTwoHeadings, ...imageOf(8) })] })).toBe(false);
   });
 
+  it("passes when the image was fetched with get_graph, and fails for another graph or with no image", () => {
+    const viaGetGraph = (graphID: number, output = kImageOutput) =>
+      turn({ reply: kTwoHeadings, toolCalls: [{ type: "get_graph", request: { graphID }, output }] });
+    expect(completed(5, { after, turns: [viaGetGraph(7)] })).toBe(true);
+    expect(completed(5, { after, turns: [viaGetGraph(6)] })).toBe(false);
+    expect(completed(5, { after, turns: [viaGetGraph(7, "{\"success\":false}")] })).toBe(false);
+  });
+
   it("fails with one heading, even if two turns have one each", () => {
     const one = turn({ reply: "## Overview\nText.", ...kImage });
     expect(completed(5, { after, turns: [one] })).toBe(false);
@@ -237,8 +245,25 @@ describe("step 6", () => {
     expect(completed(6, { after: withAttribute(["B", "C", "", "A"]) })).toBe(true);
   });
 
-  it("fails with four categories, or two", () => {
-    expect(completed(6, { after: withAttribute(["low", "high", "unknown", "medium"]) })).toBe(false);
+  it("passes when the cases with no Speed share a label of their own, or take one of the three", () => {
+    expect(completed(6, { after: withAttribute(["medium", "high", "Not recorded", "low"]) })).toBe(true);
+    expect(completed(6, { after: withAttribute(["medium", "high", "low", "low"]) })).toBe(true);
+  });
+
+  it("fails when the cases with no Speed have two labels of their own", () => {
+    const first: CodapState = { graphs: [], attributes: [attribute("Speed", ["40", "110", "", "20", ""])] };
+    const after: CodapState = { graphs: [], attributes: [
+      ...first.attributes, attribute("Category", ["medium", "high", "missing", "low", "unknown"])
+    ] };
+    expect(completed(6, { first, after })).toBe(false);
+  });
+
+  it("fails with four categories among the cases that have a Speed, or two", () => {
+    const first: CodapState = { graphs: [], attributes: [attribute("Speed", ["10", "20", "30", "40", ""])] };
+    const after: CodapState = { graphs: [], attributes: [
+      ...first.attributes, attribute("Category", ["low", "medium", "high", "very high", ""])
+    ] };
+    expect(completed(6, { first, after })).toBe(false);
     expect(completed(6, { after: withAttribute(["low", "high", "", "high"]) })).toBe(false);
   });
 

@@ -8,7 +8,7 @@ interface StepOptions extends TurnOptions {
 
 const turn = (kind: TurnKind, { firstTokenMs = 1000, costUsd = 0.01 }: TurnOptions): TurnRecord => ({
   kind, prompt: "p", reply: "r", firstTokenMs, completedMs: null, costUsd, inputTokens: 100, outputTokens: 10,
-  toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [], backendAnswered: true, errored: false, timedOut: false
+  modelCalls: 1, toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [], backendAnswered: true, errored: false, timedOut: false
 });
 
 const step = (n: number, options: StepOptions): StepResult => {

@@ -172,6 +172,7 @@ export interface IMessageResponse {
   status?: string;
   tool_call_id?: string;
   usage?: IUsage;
+  modelCalls?: number;
 }
 
 export type ToolOutput = string | Record<string, any>[];

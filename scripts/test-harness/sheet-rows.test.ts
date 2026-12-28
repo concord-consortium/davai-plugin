@@ -15,7 +15,7 @@ const meta: ExecutionMeta = {
 
 const turn = (kind: TurnKind, overrides: Partial<TurnRecord> = {}): TurnRecord => ({
   kind, prompt: "p", reply: "r", firstTokenMs: 1234, completedMs: 2000, costUsd: 0.001, inputTokens: 100,
-  outputTokens: 10, toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [],
+  outputTokens: 10, modelCalls: 1, toolCalls: [], codapRequests: [], codapResponses: [], datasetSummary: null, graphData: [],
   backendAnswered: true, errored: false, timedOut: false, ...overrides
 });
 

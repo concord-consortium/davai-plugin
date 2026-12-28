@@ -15,7 +15,7 @@ import {
   downloadBlob,
   getTranscriptFilename,
 } from "../utils/transcript-utils";
-import { forSpeechMultiline } from "../utils/speech-text";
+import { createRepeatMarker, forSpeechMultiline } from "../utils/speech-text";
 
 import "./chat-transcript.scss";
 
@@ -31,7 +31,7 @@ export const ChatTranscriptComponent = observer(({chatTranscript, isLoading}: IP
   const chatTranscriptRef = useRef<HTMLDivElement>(null);
   const { setAriaLiveText } = useAriaLive();
   const speechService = useSpeechService();
-  const replayHiddenCharToggleRef = useRef(true);
+  const markRepeatRef = useRef(createRepeatMarker());
 
   // Track the currently-streaming message by its flag, not by position: the first
   // streamed chunk also appends a DEBUG "Begin response time" row right after it, so the
@@ -87,16 +87,15 @@ export const ChatTranscriptComponent = observer(({chatTranscript, isLoading}: IP
       event.preventDefault();
       speechService.stopSpeech();
       const lastDavaiMessage = chatTranscript.messages.filter(msg => msg.speaker === "DAVAI").pop();
-      // We toggle an invisible character to force the screen reader to read the same message again.
-      // We tried to clear the live text, wait, and set it again, but that didn't work
-      replayHiddenCharToggleRef.current = !replayHiddenCharToggleRef.current;
-      const suffix = replayHiddenCharToggleRef.current ? "\u200B" : "\u200C";
+      // We tried to clear the live text, wait, and set it again, but that didn't work, so the
+      // text is marked to force the screen reader to read the same message again.
       if (lastDavaiMessage) {
         // Voice list/table structure the same way as live announcements (bullets ->
         // "bullet", tables linearized), instead of the raw markdown in plainTextContent.
-        setAriaLiveText(`Last Message: ${forSpeechMultiline(lastDavaiMessage.messageContent.content)}${suffix}`);
+        setAriaLiveText(markRepeatRef.current(
+          `Last Message: ${forSpeechMultiline(lastDavaiMessage.messageContent.content)}`));
       } else {
-        setAriaLiveText(`No previous message from DAVAI to replay.${suffix}`);
+        setAriaLiveText(markRepeatRef.current("No previous message from DAVAI to replay."));
       }
     }, { focus: true });
   }, [chatTranscript.messages, setAriaLiveText, shortcutsService, speechService]);

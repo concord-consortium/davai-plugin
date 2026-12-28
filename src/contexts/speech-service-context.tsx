@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from "r
 import { SpeechService, ISpeechService } from "../services/speech-service";
 import { useAppConfigContext } from "./app-config-context";
 import { useAriaLive } from "./aria-live-context";
+import { stripRepeatMarker } from "../utils/speech-text";
 
 interface SpeechServiceContextValue {
   speechService: ISpeechService;
@@ -57,9 +58,10 @@ export const SpeechServiceProvider = ({ children }: { children: React.ReactNode 
       // resumeSpeech clears any prior Escape suppression for this new response. Explicit
       // interrupts (Escape, the Stop button, replay) still call stopSpeech/stopAndSuppress.
       debounceTimeoutRef.current = setTimeout(() => {
-        setCurrentSpeechText(ariaLiveText);
+        const text = stripRepeatMarker(ariaLiveText);
+        setCurrentSpeechText(text);
         speechService.resumeSpeech();
-        speechService.enqueue(ariaLiveText);
+        speechService.enqueue(text);
         debounceTimeoutRef.current = null;
       }, 100);
     }

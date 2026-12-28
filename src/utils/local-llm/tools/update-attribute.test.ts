@@ -1,3 +1,5 @@
+jest.mock("../../codap-api-utils", () => ({ getAllCollectionCases: jest.fn() }));
+import { getAllCollectionCases } from "../../codap-api-utils";
 import { updateAttributeTool } from "./update-attribute";
 import { ILocalToolContext } from "./registry";
 
@@ -6,6 +8,9 @@ const dc = {
   collections: [{ name: "Cases", attrs: [{ name: "Height" }, { name: "Speed" }, { name: "Mass" }] }],
 };
 const send = jest.fn();
+const readCases = getAllCollectionCases as jest.Mock;
+const casesWith = (name: string, values: unknown[]) =>
+  values.map((value, id) => ({ case: { id, values: { [name]: value } } }));
 const refreshDataContexts = jest.fn().mockResolvedValue(undefined);
 const ctx = {
   dataContexts: () => ({ Mammals: dc }),
@@ -15,6 +20,7 @@ const ctx = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  readCases.mockResolvedValue([]);
   send.mockResolvedValue({ success: true });
 });
 
@@ -210,5 +216,53 @@ describe("execute: failure handling", () => {
     expect(out).toContain("unit set to");
     expect(out).toMatch(/position.*failed|failed.*position/i);
     expect(out).toContain("bad position");
+  });
+});
+
+describe("checking that CODAP could evaluate the formula", () => {
+  const update = async (args: Record<string, unknown>) => {
+    const v = updateAttributeTool.validate({ dataContext: "Mammals", attribute: "Height", ...args }, ctx);
+    return updateAttributeTool.execute((v as any).resolved, ctx);
+  };
+  const formula = "log10(`Mass`)";
+  const help = "Function names are case-sensitive (if, not If); log is base 10, ln is the natural log, and " +
+    "isMissing tests for a missing value.";
+
+  it("reports an unknown function and how to correct it", async () => {
+    readCases.mockResolvedValue(casesWith("Height", ["❌ Undefined function log10"]));
+    expect(await update({ formula })).toBe(
+      'Updated attribute "Height" in "Mammals", but CODAP could not evaluate its formula log10(`Mass`): ' +
+      `Undefined function log10. Correct the formula with update_attribute. ${help}`);
+    expect(readCases).toHaveBeenCalledWith("Mammals", "Cases");
+  });
+
+  it("reads a renamed attribute by its new name and still reports the other changes", async () => {
+    readCases.mockResolvedValue(casesWith("LogMass", ["❌ Undefined function log10"]));
+    expect(await update({ formula, newName: "LogMass", unit: "kg" })).toBe(
+      'Updated attribute "LogMass" in "Mammals", but CODAP could not evaluate its formula log10(`Mass`): ' +
+      `Undefined function log10. Correct the formula with update_attribute. ${help} ` +
+      'Other results: renamed to "LogMass"; unit set to "kg".');
+  });
+
+  it("does not call a failed move a change", async () => {
+    send.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: false, error: "bad position" });
+    readCases.mockResolvedValue(casesWith("Height", ["❌ Undefined function log10"]));
+    const out = await update({ formula, position: 9 });
+    expect(out).toContain("could not evaluate its formula");
+    expect(out).toMatch(/Other results: moving to position 9 failed: bad position\.$/);
+    expect(out).not.toMatch(/changes/i);
+  });
+
+  it("reports success when the values are ordinary or cannot be read", async () => {
+    const success = 'Updated attribute "Height" in "Mammals": formula set to log10(`Mass`).';
+    readCases.mockResolvedValue(casesWith("Height", [1.2, "", null, "low"]));
+    expect(await update({ formula })).toBe(success);
+    readCases.mockRejectedValue(new Error("timeout"));
+    expect(await update({ formula })).toBe(success);
+  });
+
+  it("reads no values when no formula was set", async () => {
+    await update({ unit: "m" });
+    expect(readCases).not.toHaveBeenCalled();
   });
 });
