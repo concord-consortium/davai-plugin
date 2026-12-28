@@ -77,7 +77,7 @@ describe("steps", () => {
   it("fixes the stock reply, follow-up limit and checks version", () => {
     expect(kStockReply).toBe("Use your best judgment and go ahead.");
     expect(kMaxFollowups).toBe(3);
-    expect(kChecksVersion).toBe(4);
+    expect(kChecksVersion).toBe(5);
   });
 });
 
@@ -245,8 +245,25 @@ describe("step 6", () => {
     expect(completed(6, { after: withAttribute(["B", "C", "", "A"]) })).toBe(true);
   });
 
-  it("fails with four categories, or two", () => {
-    expect(completed(6, { after: withAttribute(["low", "high", "unknown", "medium"]) })).toBe(false);
+  it("passes when the cases with no Speed share a label of their own, or take one of the three", () => {
+    expect(completed(6, { after: withAttribute(["medium", "high", "Not recorded", "low"]) })).toBe(true);
+    expect(completed(6, { after: withAttribute(["medium", "high", "low", "low"]) })).toBe(true);
+  });
+
+  it("fails when the cases with no Speed have two labels of their own", () => {
+    const first: CodapState = { graphs: [], attributes: [attribute("Speed", ["40", "110", "", "20", ""])] };
+    const after: CodapState = { graphs: [], attributes: [
+      ...first.attributes, attribute("Category", ["medium", "high", "missing", "low", "unknown"])
+    ] };
+    expect(completed(6, { first, after })).toBe(false);
+  });
+
+  it("fails with four categories among the cases that have a Speed, or two", () => {
+    const first: CodapState = { graphs: [], attributes: [attribute("Speed", ["10", "20", "30", "40", ""])] };
+    const after: CodapState = { graphs: [], attributes: [
+      ...first.attributes, attribute("Category", ["low", "medium", "high", "very high", ""])
+    ] };
+    expect(completed(6, { first, after })).toBe(false);
     expect(completed(6, { after: withAttribute(["low", "high", "", "high"]) })).toBe(false);
   });
 

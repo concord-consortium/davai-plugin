@@ -4,7 +4,7 @@
 import { CodapState, GraphState } from "./codap-state";
 import { ToolCall, TurnRecord } from "./types";
 
-export const kChecksVersion = 4;
+export const kChecksVersion = 5;
 export const kStockReply = "Use your best judgment and go ahead.";
 export const kMaxFollowups = 3;
 
@@ -65,6 +65,14 @@ const sortsSpeeds = (speeds: string[], categories: string[]) => {
   return ordered.every(([label], i) => place(label) === null || place(label) === i);
 };
 
+// A case with no speed is not one of the mammals being sorted: it may be left blank, put in one
+// of the three categories, or share one label of its own with the other such cases.
+const hasThreeCategories = (speeds: string[], values: string[]) => {
+  const sorted = new Set(values.filter((value, i) => isFilled(speeds[i]) && isFilled(value)));
+  const unsorted = new Set(values.filter((value, i) => !isFilled(speeds[i]) && isFilled(value) && !sorted.has(value)));
+  return sorted.size === 3 && unsorted.size <= 1;
+};
+
 // New attributes that sort the mammals into three speed categories.
 const speedCategories = ({ after, first }: StepEvidence) => {
   const existing = new Set(first.attributes.map(attribute => attribute.name));
@@ -72,7 +80,7 @@ const speedCategories = ({ after, first }: StepEvidence) => {
   if (!speeds.some(isFilled)) return [];   // nothing to check the categories against
   return after.attributes
     .filter(({ name, values }) => !existing.has(name)
-      && new Set(values.filter(isFilled)).size === 3
+      && hasThreeCategories(speeds, values)
       && speeds.every((speed, i) => !isFilled(speed) || isFilled(values[i]))
       && sortsSpeeds(speeds, values))
     .map(attribute => attribute.name);
